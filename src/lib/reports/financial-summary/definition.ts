@@ -57,7 +57,7 @@ export const definition: ReportDefinition = {
   id: "financial-summary",
   name: "Monthly Financial Summary",
   description: "Invoiced revenue and sales tax charged by month and year, with committed material and labor cost from purchase orders and work orders.",
-  status: "draft",
+  status: "live",
   version: "1",
   requestedBy: ["M&P Flooring"],
   dataSources: {
@@ -121,6 +121,10 @@ export const definition: ReportDefinition = {
     COMMITTED_STATUS_NOTE,
   ],
   limitations: [
+    {
+      id: "preview",
+      message: "Preview: we're reviewing this report with you. How invoices and costs are dated and counted may change based on your feedback.",
+    },
     {
       id: "payments-cogs",
       message: "Payments received, tax collected, and cost of goods sold (COGS) will be added once payment and bill data is available from the CRM. Committed cost shows approved purchase orders and work orders by order date. It is not COGS.",

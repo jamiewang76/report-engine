@@ -211,8 +211,9 @@ describe("Financial Summary: periods, fiscal year and filters", () => {
     expect(run({ year: "2026", owner: "Sam Lee" }).meta).toMatchObject({ version: "1", params: { year: 2026, period: "month", owner: ["Sam Lee"], fiscalYearStartMonth: 1, depositHandling: "count_when_invoiced", showCommittedCost: true } });
   });
 
-  it("definition: draft, overrides recorded with reasons", () => {
-    expect(definition.status).toBe("draft");
+  it("definition: live with a preview banner, overrides recorded with reasons", () => {
+    expect(definition.status).toBe("live");
+    expect(definition.limitations.map((l) => l.id)).toEqual(["preview", "payments-cogs"]);
     expect(definition.overrides.every((o) => o.reason.length > 10)).toBe(true);
     expect(definition.overrides.map((o) => o.section)).toEqual(["§1 Main view", "§1 Detail view", "§4 Filters", "§5 Sorting", "§6 Excel sheets"]);
   });

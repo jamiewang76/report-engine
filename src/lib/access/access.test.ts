@@ -1,6 +1,14 @@
 import { readFileSync } from "node:fs";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import type { Session } from "@/lib/auth/session";
+
+// A built draft for the draft-preview tests (no real report is a built draft right now): a draft copy of a built report.
+vi.mock("@/lib/reports/registry", async (importOriginal) => {
+  const orig = await importOriginal<typeof import("@/lib/reports/registry")>();
+  const base = orig.getReport("financial-summary")!;
+  const builtDraft = { ...base, id: "built-draft", status: "draft" as const };
+  return { ...orig, REPORTS: [...orig.REPORTS, builtDraft], getReport: (id: string) => (id === "built-draft" ? builtDraft : orig.getReport(id)) };
+});
 import {
   checkReportAccess, isMeasureSquareEmail, isSuperAdmin, logViewEmpty, orgHasActiveReports, recordSignIn,
   superClaimFromToken, visibleReports,
@@ -190,17 +198,17 @@ describe("draft preview (Super Admin only)", () => {
   const staff = (o: Partial<Session> = {}) => session({ email: "jamie@measuresquare.com", superClaim: true, ...o });
 
   it("a Super Admin can preview a built draft report on their current org with default config, unassigned", async () => {
-    const r = await checkReportAccess(memoryStore().store, staff(), "financial-summary");
+    const r = await checkReportAccess(memoryStore().store, staff(), "built-draft");
     expect(r).toMatchObject({ ok: true, preview: true, assignmentId: null });
     if (r.ok) expect(r.config).toMatchObject({ fiscalYearStartMonth: 1, showCommittedCost: true });
   });
 
   it("customers never see drafts; staff without Super Admin don't either; unbuilt drafts stay hidden", async () => {
     const m = memoryStore();
-    m.assign("orgA", "financial-summary");
-    expect(await checkReportAccess(m.store, session(), "financial-summary")).toMatchObject({ ok: false, status: 403 });
-    expect(await checkReportAccess(m.store, session({ email: "x@measuresquare.com" }), "financial-summary")).toMatchObject({ ok: false, status: 403 });
-    expect(await checkReportAccess(m.store, session({ email: "owner@customer.com", superClaim: true }), "financial-summary")).toMatchObject({ ok: false, status: 403 });
+    m.assign("orgA", "built-draft");
+    expect(await checkReportAccess(m.store, session(), "built-draft")).toMatchObject({ ok: false, status: 403 });
+    expect(await checkReportAccess(m.store, session({ email: "x@measuresquare.com" }), "built-draft")).toMatchObject({ ok: false, status: 403 });
+    expect(await checkReportAccess(m.store, session({ email: "owner@customer.com", superClaim: true }), "built-draft")).toMatchObject({ ok: false, status: 403 });
     expect(await checkReportAccess(m.store, staff(), "bid-timing")).toMatchObject({ ok: false, status: 403 });
   });
 });
