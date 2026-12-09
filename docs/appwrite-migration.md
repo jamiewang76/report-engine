@@ -179,13 +179,32 @@ None of this depends on Supabase except the tables it reads/writes, so it moves 
 
 ## 2. Appwrite mapping
 
+### 2.0 Project placement (decision, 2026-12-08)
+
+Jamie decided report-engine runs as a **Site in the existing Pro project `Jamie-projects`**, not in a dedicated project.
+
+**Trade-off accepted:** Appwrite API keys and teams are project-wide, and a key can't be limited to one database. Any key in `Jamie-projects` with `rows.read` / `rows.write` can read or change report-engine's data, including the cached CRM data and the encrypted refresh tokens. The tokens stay unusable without `TOKEN_ENCRYPTION_KEY`, which lives only in the Site/Function env. Report-engine's key can also reach the other apps' data.
+
+**Mitigations:**
+- report-engine has its own API key, used only by report-engine.
+- Other apps' keys in the project get only the scopes they need. Review them once before customer data is synced (A5).
+- Every report-engine resource is namespaced with an `re` prefix:
+  - database `report_engine`
+  - team ids `re` + 32 hex
+  - functions `re-sync-nightly` and `re-sync-org`
+  - Site `report-engine`
+  
+  This prevents collisions and lets `appwrite:setup` touch only its own resources.
+- The setup and migration scripts refuse to modify anything outside these ids.
+- Moving to a dedicated project later is possible: rerun `appwrite:setup` there, run A5 again and resync.
+
 ### 2.1 Overview
 
 | Today | Appwrite | Notes |
 |---|---|---|
 | Next.js on Vercel | **Appwrite Sites** (SSR, Node) | Same app, same routes. See §3 for Next.js 15.5 support. `APP_URL` changes → new id4 redirect URI (step A8, ⏸ JAMIE). |
-| Vercel cron → `GET /api/sync` | **Appwrite Function `sync-nightly`** (schedule `17 9 * * *`) | Runs the shared `src/lib/sync.ts` code, bundled for the function. No HTTP route, so `CRON_SECRET` is no longer needed for the nightly path. |
-| `POST /api/sync` ("Refresh now") | Site route keeps the auth + 15-min check, then starts **Appwrite Function `sync-org`** as an **async execution** and returns 202 | UI polls `dataStatus` (already shows "running" / "Data as of"). |
+| Vercel cron → `GET /api/sync` | **Appwrite Function `re-sync-nightly`** (schedule `17 9 * * *`) | Runs the shared `src/lib/sync.ts` code, bundled for the function. No HTTP route, so `CRON_SECRET` is no longer needed for the nightly path. |
+| `POST /api/sync` ("Refresh now") | Site route keeps the auth + 15-min check, then starts **Appwrite Function `re-sync-org`** as an **async execution** and returns 202 | UI polls `dataStatus` (already shows "running" / "Data as of"). |
 | Supabase tables | **Appwrite Databases**, one database `report_engine`, one collection per table (§2.3) | Created by `npm run appwrite:setup` (A3). |
 | `forOrg()` / service role | **Repository interface** (`src/lib/store/`, A2) with Supabase and Appwrite implementations, `STORE=supabase\|appwrite` | Every customer-data method takes `orgId`; no method reads customer data without it. |
 | RLS (second wall) | **Document security + one Appwrite team per org** (§2.4) | The server still filters by `org_id` on every query. |
@@ -196,8 +215,8 @@ None of this depends on Supabase except the tables it reads/writes, so it moves 
 
 ### 2.2 Functions design (A6)
 
-- **`sync-nightly`** (scheduled): lists orgs with a non-revoked connection and ≥1 active live report; for each org, acquires the per-org lock and syncs it. It processes orgs one at a time and stops starting new orgs when its time budget is near the function timeout, saving a cursor (last completed org id + run date) in a `sync_state` document. The next execution (re-triggered by itself asynchronously, or the next schedule tick) resumes from the cursor.
-- **`sync-org`** (on demand, async): syncs one org (`{ orgId, tables }` in the body). Called by the Site's `POST /api/sync` after the session/assignment/rate-limit checks. Never callable from the browser (execute permission: none for users; the Site calls it with the server API key).
+- **`re-sync-nightly`** (scheduled): lists orgs with a non-revoked connection and ≥1 active live report; for each org, acquires the per-org lock and syncs it. It processes orgs one at a time and stops starting new orgs when its time budget is near the function timeout, saving a cursor (last completed org id + run date) in a `sync_state` document. The next execution (re-triggered by itself asynchronously, or the next schedule tick) resumes from the cursor.
+- **`re-sync-org`** (on demand, async): syncs one org (`{ orgId, tables }` in the body). Called by the Site's `POST /api/sync` after the session/assignment/rate-limit checks. Never callable from the browser (execute permission: none for users; the Site calls it with the server API key).
 - **Per-org lock**: a `sync_locks` document with ID derived from the org id, created with `createDocument` (fails if it exists = lock held) and deleted at the end; a lock older than the function timeout + margin is treated as stale and taken over. Two syncs can then never run at once for one org, which also protects refresh-token rotation.
 - **Large orgs**: if one org's sync can exceed the timeout, the sync is split per dataset (deals → invoices → POs → WOs), with the dataset cursor stored in `sync_state` so a cut-off run resumes from the next dataset. Stale `running` rows are closed as `error: "timed out"`.
 - New collections for this: `sync_state`, `sync_locks` (server-only, no client permissions).
@@ -233,7 +252,7 @@ Checks that move into code (Appwrite has no CHECK constraints or FKs), each cove
 
 ### 2.4 Tenant isolation: teams as the second wall
 
-- One Appwrite **team per org**, team ID = `org` + first 32 hex of SHA-256(orgId) (deterministic, ≤36 chars, valid characters). Created by `appwrite:setup` for existing orgs and by the repository when a new org is first recorded (sign-in or admin add).
+- One Appwrite **team per org**, team ID = `re` + first 32 hex of SHA-256(orgId) (deterministic, 34 chars, valid characters; the `re` prefix keeps them apart from other apps' teams in the shared project, §2.0). Created by `appwrite:setup` for existing orgs and by the repository when a new org is first recorded (sign-in or admin add).
 - Customer-data documents (deals, invoices, purchase_orders, work_orders, sync_runs) get `read("team:{teamId}")` only, with document security on and **no** collection-level read for any role. No client write permissions anywhere.
 - **What this wall actually protects**: users don't sign in to Appwrite (they sign in through id4, and the browser never gets an Appwrite session or key), so no client can read any document today. The team permission makes sure that if a client-side Appwrite session is ever introduced, it can only read its own org's documents. Server requests use the API key, which bypasses permissions (as the Supabase service role bypasses RLS). **The primary wall stays the server-side `org_id` filter in every repository method**, plus the tenant-isolation tests in A4.
 
@@ -289,7 +308,7 @@ Researched 2026-12-08. **[src]** = not stated in the docs; taken from Appwrite's
 | **DB writes / reads per month** | **750K writes and 1.75M reads included on Pro**, then $0.10 per 100K writes and $0.06 per 100K reads. ([pricing](https://appwrite.io/pricing.md)) | **Cost risk:** today's sync re-upserts every listed invoice, PO and WO each night. A4 changes this: the sync stores a `content_hash` per row and upserts only new or changed rows, and prunes only removed ones. Reports read every row of the org on each view. A6 measures reads and writes per sync and per report view on the test org and estimates monthly use. |
 | **Row size** | A **64 KB** row width shared by inline columns. `varchar` counts in full; `text` / `mediumtext` / `longtext` are stored off-page (a 20-byte pointer). `varchar` max is 16,381–16,383 (the sources conflict). ([new string types](https://appwrite.io/blog/post/new-string-types)) | `raw` → **`mediumtext`** (up to 4 MB, off-page). The other JSON columns (`params`, `config`, `counts`, `user_orgs`) → `text`. Short strings → `varchar` sized to the data (ids 64, names 255, `refresh_token_enc` 2,048). A3 checks the sum of inline widths per table stays well under 64 KB, and measures real `raw` sizes on the test org. |
 | **Columns / indexes per table** | About 1,017 columns incl. internals [src]; **64 indexes per table** [src]; index length max **768** bytes [src]; only `varchar` < 768 is fully indexable. | Largest table (invoices) has about 32 columns and about 6 indexes. Indexed strings are `varchar(64)` (org_id, crm_id) or ≤ 255. Name search uses a fulltext index. |
-| **IDs** (row, table, team) | ≤ **36 chars**; `a-z A-Z 0-9 . - _`; can't start with a special character. ([tablesDB ref](https://appwrite.io/docs/references/cloud/server-nodejs/tablesDB)) | Deterministic ids = 1 letter + 32 hex chars of SHA-256 = 33 chars (§2.3). Team id = `org` + 32 hex = 35. |
+| **IDs** (row, table, team) | ≤ **36 chars**; `a-z A-Z 0-9 . - _`; can't start with a special character. ([tablesDB ref](https://appwrite.io/docs/references/cloud/server-nodejs/tablesDB)) | Deterministic ids = 1 letter + 32 hex chars of SHA-256 = 33 chars (§2.3). Team id = `re` + 32 hex = 34. |
 | **Rate limits** | Apply to **Client SDKs only**, not to Server SDK requests with an API key. Abuse limits can still apply to aggressive concurrency. ([rate limits](https://appwrite.io/docs/advanced/platform/rate-limits)) | All access is server-side with the API key. Sync writes go one org at a time, bulk and sequential. |
 | **Permissions / teams** | `Permission.read(Role.team(id))`; row security is a per-table setting; teams are unlimited on Pro; about 100 permissions per row [src]. ([permissions](https://appwrite.io/docs/advanced/platform/permissions)) | Exactly 1 permission per customer-data row (§2.4). |
 | **Site / function API keys** | Sites and Functions can receive an automatic per-execution key (`x-appwrite-key`) with configured scopes. | The app uses one project API key (`APPWRITE_API_KEY`) with the minimum scopes listed in A1. The automatic keys are unused, to keep one auditable key. |
@@ -352,7 +371,7 @@ Every item found in the current code, with where it is handled in this plan.
 
 **Pages (7)**: `/`, `/reports/[report]`, `/admin`, `/admin/orgs/[orgId]`, `/admin/reports`, `/admin/activity`, forbidden — [x] §1.2 (move unchanged to Sites; data via repository).
 
-**API routes (10 handlers)**: auth login GET, callback GET, logout GET, switch-org POST, reports GET, sync GET, sync POST, admin activity GET, admin assign POST, admin report op POST — [x] §1.2; sync GET → `sync-nightly` function, sync POST → `sync-org` async execution (§2.2).
+**API routes (10 handlers)**: auth login GET, callback GET, logout GET, switch-org POST, reports GET, sync GET, sync POST, admin activity GET, admin assign POST, admin report op POST — [x] §1.2; sync GET → `re-sync-nightly` function, sync POST → `re-sync-org` async execution (§2.2).
 
 **Env vars (11 + script vars)**: APP_URL, SESSION_SECRET, TOKEN_ENCRYPTION_KEY, CRON_SECRET, ID4_ISSUER, ID4_CLIENT_ID, ID4_CLIENT_SECRET, ID4_SCOPES, CRM_API_BASE, SUPABASE_URL, SUPABASE_SERVICE_ROLE_KEY; scripts: CRM_ACCESS_TOKEN — [x] §1.5. New for Appwrite (set in A1): `APPWRITE_ENDPOINT`, `APPWRITE_PROJECT_ID`, `APPWRITE_API_KEY` (secret), `APPWRITE_DATABASE_ID`, `STORE`, function IDs `APPWRITE_FN_SYNC_ORG`. `CRON_SECRET` stays only while the Vercel cron runs. `SUPABASE_*` stay until decommissioning (needed by the A5 migration script and rollback).
 
