@@ -8,13 +8,15 @@
     "start": "next start",
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
-    "probe": "tsx scripts/probe.ts"
+    "probe": "tsx scripts/probe.ts",
+    "appwrite:check": "tsx --env-file-if-exists=.env.local scripts/appwrite-check.ts"
   },
   "dependencies": {
     "@supabase/supabase-js": "^2.45.0",
     "exceljs": "^4.4.0",
     "jose": "^5.9.0",
     "next": "^15.0.0",
+    "node-appwrite": "^33.0.0",
     "react": "^19.0.0",
     "react-dom": "^19.0.0"
   },
