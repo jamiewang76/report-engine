@@ -198,6 +198,34 @@ Jamie decided report-engine runs as a **Site in the existing Pro project `Jamie-
 - The setup and migration scripts refuse to modify anything outside these ids.
 - Moving to a dedicated project later is possible: rerun `appwrite:setup` there, run A5 again and resync.
 
+### 2.0b Database decision: Appwrite managed PostgreSQL (2026-12-10)
+
+**Decision (Jamie, 2026-12-10):** the cache and config database is an **Appwrite managed PostgreSQL** database, not TablesDB.
+- Database: id `report_engine`, PostgreSQL 17 (same major as Supabase), Starter spec `s-1vcpu-1gb`.
+  - Starter is $10/mo: 1 vCPU, 1 GB RAM, 10 GB storage, 100 connections. Pro's database credit likely covers it.
+  - PITR (point-in-time recovery) is on: 7 days, +20%.
+  - Storage autoscales to 30 GB.
+  - Scale-to-zero after 60 idle minutes.
+  - Host `db-2f330985248d.sfo.appwrite.center`.
+- The Appwrite SQL-over-API is **disabled**. The app connects only over the Postgres protocol.
+
+**This supersedes the TablesDB-specific parts of this plan.** Specifically:
+- §2.3 collection, document-ID and `active_key` design
+- §2.4 teams as the second wall
+- the TablesDB row, ID, bulk and permission rows in §3
+- the §2.5 gap
+
+| Area | With Postgres |
+|---|---|
+| Schema (A3) | Apply `supabase/migrations/0001–0007` to the new database over the **direct** port 5432, in an idempotent runner (`npm run db:migrate`, with a `schema_migrations` table). Supabase-specific bits are adapted in a new `0008_appwrite_postgres.sql`. The `auth.jwt()` RLS policies become `current_setting('app.org_id', true)` policies, and `revoke ... from anon, authenticated` is guarded because those roles don't exist. |
+| Second wall (was RLS) | RLS stays on. The app connects as a **non-owner `readwrite` role**, not `admin`, and every customer-data table gets `FORCE ROW LEVEL SECURITY` with a policy `org_id = current_setting('app.org_id')`. The repository sets `app.org_id` per transaction (`set_config(..., true)`), so the database itself enforces the org filter, on top of the server's `WHERE org_id`. Config/admin tables keep no-policy RLS and are reached through a separate admin path. |
+| report_events insert-only | **The Postgres triggers work as today**, and the `readwrite` role can't drop or alter them. `supabase/tests/report_events_immutable.sql` runs unchanged. The §2.5 gap is closed. |
+| Data access (A2/A4) | Repository interface as planned. Implementations: `supabase` (today) and `postgres` (`pg` driver through the **pooler, port 6432, transaction mode**, so no session-level prepared statements). `STORE=supabase\|postgres`. One test suite runs against both. |
+| IDs, upserts, paging | Unchanged SQL: `(org_id, id)` primary keys, `on conflict` upserts, keyset paging. |
+| Sync write volume | No per-write quota (we pay for the instance), so skip-unchanged upserts are optional. |
+| Env | `DATABASE_URL` (pooled 6432, runtime, `readwrite` role) and `DATABASE_URL_DIRECT` (5432, `admin`, migrations only, never on the Site). Both are secret; copy them from the database's Credentials dialog. |
+| Still applies | Sites 30 s SSR cap, async functions for sync, per-org lock (Postgres advisory lock via the direct port or a lock table; transaction-mode pooling breaks session advisory locks), Next.js 15.5 smoke test, rollback plan. |
+
 ### 2.1 Overview
 
 | Today | Appwrite | Notes |
