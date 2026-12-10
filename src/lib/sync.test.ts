@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 
-vi.mock("@/lib/db", () => ({ db: () => ({}), forOrg: () => ({}) }));
+vi.mock("@/lib/store", () => ({ store: () => ({}) }));
 vi.mock("@/lib/crm/connection", () => ({ clientForOrg: async () => ({}) }));
 
 const { invoiceRow, invoicesNeedingDetail, money, pick, purchaseOrderRow, workOrderRow } = await import("./sync");

@@ -1,6 +1,6 @@
 import type { AccessStore, ActiveAssignment, EventAction, NewEvent } from "./store";
 
-/** In-memory AccessStore with the same semantics as supabaseStore. Test-only. */
+/** In-memory AccessStore with the same semantics as the Store's AccessStore methods (src/lib/store). Test-only. */
 export function memoryStore() {
   const orgs = new Map<string, { name: string; first_seen_at: Date | null; last_seen_at: Date | null }>();
   const users = new Map<string, { email: string | null; name: string | null; first_seen_at: Date; last_seen_at: Date }>();

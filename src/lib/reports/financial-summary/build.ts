@@ -150,7 +150,7 @@ export function build({ data, filters, config, timeZone }: BuildInput<FsData, Fs
   // ---- Invoices in the selected year ----
   const invoiceRows: Row[] = [];
   for (const i of data.invoices) {
-    if (i.org_id !== data.orgId) continue; // belt and braces: data.ts already reads only this org via forOrg()
+    if (i.org_id !== data.orgId) continue; // belt and braces: data.ts already reads only this org via store().cache(orgId)
     const date = calendarDate(i.invoice_date);
     if (!date || date < year.from || date > year.to) continue;
     if (!passes(i)) continue;

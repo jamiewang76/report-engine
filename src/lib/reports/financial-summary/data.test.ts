@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 
-/** Fake cache: forOrg(orgId) only ever returns that org's rows, and records every org/table it was asked for. */
+/** Fake cache: store().cache(orgId) only ever returns that org's rows, and records every org/table it was asked for. */
 const calls: { orgId: string; table: string }[] = [];
 const TABLES: Record<string, Record<string, unknown>[]> = {
   invoices: [
@@ -14,13 +14,13 @@ const TABLES: Record<string, Record<string, unknown>[]> = {
     { org_id: "org_other", id: "d1", name: "Leak", job_number: "X", account_name: "Leak", pipeline_name: "Leak", owner_name: "Leak" },
   ],
 };
-vi.mock("@/lib/db", () => ({
-  forOrg: (orgId: string) => ({
+vi.mock("@/lib/store", () => ({
+  store: () => ({ cache: (orgId: string) => ({
     selectAll: async (table: string) => {
       calls.push({ orgId, table });
       return (TABLES[table] ?? []).filter((r) => r.org_id === orgId);
     },
-  }),
+  }) }),
 }));
 
 const { load } = await import("./data");

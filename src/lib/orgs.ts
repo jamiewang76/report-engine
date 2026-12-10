@@ -1,4 +1,4 @@
-import { db } from "@/lib/db";
+import { store } from "@/lib/store";
 import type { CrmOrg } from "@/lib/crm/orgs";
 
 /**
@@ -6,14 +6,9 @@ import type { CrmOrg } from "@/lib/crm/orgs";
  * Falls back to the orgs they have connected in this app. Never selects refresh_token_enc.
  */
 export async function listUserOrgs(userId: string, homeOrgId: string): Promise<CrmOrg[]> {
-  const { data: home } = await db().from("connections").select("user_orgs")
-    .eq("org_id", homeOrgId).eq("user_id", userId).eq("revoked", false).maybeSingle();
-  if (Array.isArray(home?.user_orgs) && home.user_orgs.length) return home.user_orgs as CrmOrg[];
-
-  const { data, error } = await db().from("connections").select("org_id, org_name")
-    .eq("user_id", userId).eq("revoked", false);
-  if (error) throw error;
-  return (data ?? []).map((r) => ({ id: r.org_id as string, name: (r.org_name as string | null) ?? (r.org_id as string) }));
+  const home = await store().connections.userOrgs(userId, homeOrgId).catch(() => null); // as before: fall back on error
+  if (home?.length) return home;
+  return (await store().connections.activeForUser(userId)).map((r) => ({ id: r.org_id, name: r.org_name ?? r.org_id }));
 }
 
 export type DataStatus = {
@@ -24,16 +19,14 @@ export type DataStatus = {
 
 export async function dataStatus(orgId: string): Promise<DataStatus> {
   if (!orgId) throw new Error("orgId required");
-  const [{ data: ok }, { data: latest }] = await Promise.all([
-    db().from("sync_runs").select("finished_at").eq("org_id", orgId).eq("status", "ok")
-      .order("finished_at", { ascending: false }).limit(1),
-    db().from("sync_runs").select("status, started_at, error").eq("org_id", orgId)
-      .order("started_at", { ascending: false }).limit(1),
+  // As before A2, a lookup error reads as "no data yet" rather than failing the page.
+  const [lastOk, last] = await Promise.all([
+    store().syncRuns.lastOkFinishedAt(orgId).catch(() => null),
+    store().syncRuns.latest(orgId).catch(() => null),
   ]);
-  const last = latest?.[0];
-  const recent = last && Date.now() - new Date(last.started_at as string).getTime() < 15 * 60_000;
+  const recent = last && Date.now() - new Date(last.started_at).getTime() < 15 * 60_000;
   return {
-    lastRefreshedAt: (ok?.[0]?.finished_at as string | undefined) ?? null,
+    lastRefreshedAt: lastOk,
     running: Boolean(recent && last.status === "running"),
     lastError: last?.status === "error" ? "The last refresh failed." : null,
   };

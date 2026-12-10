@@ -1,8 +1,8 @@
-import { forOrg } from "@/lib/db";
+import { store } from "@/lib/store";
 import type { FsData, FsInvoice, FsOrder } from "./build";
 
 /**
- * Reads only from the Supabase cache, only for this org (forOrg). No CRM API calls at render time.
+ * Reads only from the cache, only for this org (store().cache(orgId)). No CRM API calls at render time.
  * Invoices, POs and WOs are joined in memory to their job (deals) for pipeline and owner (the Pipeline/Owner filters),
  * and for customer/job names when the record itself lacks them.
  */
@@ -34,7 +34,7 @@ export function joinJobs(invoices: InvoiceRow[], pos: PoRow[], wos: WoRow[], dea
 }
 
 export async function load(orgId: string): Promise<FsData> {
-  const q = forOrg(orgId);
+  const q = store().cache(orgId);
   const [invoices, pos, wos, deals] = await Promise.all([
     q.selectAll<InvoiceRow>("invoices", INVOICE_COLUMNS),
     q.selectAll<PoRow>("purchase_orders", "org_id, id, number, status, vendor_name, deal_id, deal_name, job_number, account_name, order_date, pre_tax_total"),

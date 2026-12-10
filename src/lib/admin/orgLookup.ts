@@ -1,4 +1,4 @@
-import { db } from "@/lib/db";
+import { store } from "@/lib/store";
 import type { Session } from "@/lib/auth/session";
 import { accessTokenFor } from "@/lib/crm/connection";
 import { getCrmOrg, OrgSearchUnavailable, searchCrmOrgs } from "@/lib/crm/adminOrgs";
@@ -10,8 +10,8 @@ const adminToken = (s: Session) => accessTokenFor(s.homeOrgId!, s.userId);
 
 /** An org by id: from the app if known, otherwise from the CRM. Null if neither knows it. */
 export async function resolveOrgForAdmin(s: Session, orgId: string): Promise<{ org: CrmOrg; inApp: boolean } | null> {
-  const { data } = await db().from("organizations").select("org_id, name").eq("org_id", orgId).maybeSingle();
-  if (data) return { org: { id: data.org_id as string, name: data.name as string }, inApp: true };
+  const data = await store().orgs.get(orgId);
+  if (data) return { org: { id: data.org_id, name: data.name }, inApp: true };
   const crm = await getCrmOrg(await adminToken(s), orgId);
   return crm ? { org: crm, inApp: false } : null;
 }

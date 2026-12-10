@@ -131,7 +131,7 @@ export function build({ data, filters, config, asOf, grouping }: BuildInput<ArDa
   const cfg: ArConfig = { includeDeposits: config.includeDeposits ?? true, priorityThreshold: config.priorityThreshold ?? null };
   const m = filters.multi;
   const rows = data.invoices
-    .filter((i) => i.org_id === data.orgId) // belt and braces: data.ts already reads only this org via forOrg()
+    .filter((i) => i.org_id === data.orgId) // belt and braces: data.ts already reads only this org via store().cache(orgId)
     .map((i) => invoiceRow(i, asOf, cfg))
     .filter((r): r is Row => !!r)
     .filter((r) => passesMulti(m.customer, r.customer as string) && passesMulti(m.job, r.jobKey as string) && passesMulti(m.owner, r.owner as string | null));

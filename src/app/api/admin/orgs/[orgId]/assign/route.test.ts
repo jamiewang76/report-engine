@@ -9,7 +9,7 @@ let m = memoryStore();
 const assignReports = vi.fn(async () => ({ done: ["A/R Aging"], failed: [] as string[] }));
 
 vi.mock("@/lib/auth/session", () => ({ getSession: async () => current }));
-vi.mock("@/lib/access/store", () => ({ get supabaseStore() { return m.store; } }));
+vi.mock("@/lib/store", () => ({ store: () => m.store }));
 vi.mock("@/lib/admin/data", () => ({ assignReports, AdminError: class extends Error {} }));
 vi.mock("@/lib/admin/orgLookup", () => ({ resolveOrgForAdmin: async (_s: Session, id: string) => ({ org: { id, name: "Zeta Tile" }, inApp: false }) }));
 

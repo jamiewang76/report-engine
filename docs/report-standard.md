@@ -40,7 +40,7 @@ src/lib/reports/<report-id>/
   definition.ts      // metadata, columns, filters, configSchema, notes
   build.ts           // pure function: (data, filters, config, asOf) -> ReportResult
   build.test.ts      // fixture tests, incl. edge cases
-  data.ts            // reads from the Supabase cache (forOrg) — no API calls at render time
+  data.ts            // reads from the Supabase cache (store().cache(orgId)) — no API calls at render time
   fixtures/          // small anonymized sample data for tests
 ```
 
@@ -170,7 +170,7 @@ Formatting rules:
 
 ## 7. Data and freshness
 
-- Reports read **only from the Supabase cache** (via `forOrg(orgId)`), never from the CRM API while a customer is waiting. The sync job keeps the cache fresh.
+- Reports read **only from the Supabase cache** (via `store().cache(orgId)`), never from the CRM API while a customer is waiting. The sync job keeps the cache fresh.
 - The header always shows "Data as of {time of last successful sync}". If the last sync failed or is more than 36 hours old, show a warning.
 - Each report declares which cache tables it needs. If they haven't been synced yet for this org, show "Preparing your data…" and trigger a sync instead of an empty report.
 - All calculations use the same definitions as the CRM where one exists (e.g. WIP formulas). Where a report defines a number differently from the CRM, say so in Notes.

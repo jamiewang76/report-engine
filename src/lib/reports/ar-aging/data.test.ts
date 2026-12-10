@@ -1,20 +1,20 @@
 import { describe, expect, it, vi } from "vitest";
 import { INVOICES } from "./fixtures/invoices";
 
-/** Fake cache: forOrg(orgId) only ever returns that org's rows, and records every org/table it was asked for. */
+/** Fake cache: store().cache(orgId) only ever returns that org's rows, and records every org/table it was asked for. */
 const calls: { orgId: string; table: string }[] = [];
 const DEALS = [
   { org_id: "org_demo", id: "d101", owner_name: "Sam Lee" },
   { org_id: "org_other", id: "d101", owner_name: "Someone Else" }, // same id in another org must not leak
 ];
-vi.mock("@/lib/db", () => ({
-  forOrg: (orgId: string) => ({
+vi.mock("@/lib/store", () => ({
+  store: () => ({ cache: (orgId: string) => ({
     selectAll: async (table: string) => {
       calls.push({ orgId, table });
       const rows = table === "invoices" ? INVOICES.map(({ owner_name: _o, ...i }) => i) : DEALS;
       return rows.filter((r) => r.org_id === orgId);
     },
-  }),
+  }) }),
 }));
 
 const { load } = await import("./data");

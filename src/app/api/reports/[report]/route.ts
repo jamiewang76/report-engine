@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { getSession } from "@/lib/auth/session";
 import { checkReportAccess, logEvent } from "@/lib/access";
-import { supabaseStore } from "@/lib/access/store";
+import { store } from "@/lib/store";
 import { buildWorkbook, workbookFileName } from "@/lib/reports/excel";
 import { FilterError } from "@/lib/reports/filters";
 import { runReport } from "@/lib/reports/runner";
@@ -15,7 +15,7 @@ import { runReport } from "@/lib/reports/runner";
 export async function GET(req: NextRequest, { params }: { params: Promise<{ report: string }> }) {
   const s = await getSession();
   const { report: reportId } = await params;
-  const access = await checkReportAccess(supabaseStore, s, reportId);
+  const access = await checkReportAccess(store(), s, reportId);
   if (!access.ok) return NextResponse.json({ error: access.error }, { status: access.status });
   const session = s!;
   const xlsx = req.nextUrl.searchParams.get("format") === "xlsx";
@@ -29,7 +29,7 @@ export async function GET(req: NextRequest, { params }: { params: Promise<{ repo
     const params = { version: r.meta.version, grouping: r.meta.grouping, filters: r.header.filters, ...(access.preview ? { preview: true } : {}), ...r.meta.params };
     if (xlsx) {
       const buffer = await buildWorkbook(access.report, r);
-      await logEvent(supabaseStore, { orgId: session.orgId, userId: session.userId, userEmail: session.email, reportId, action: "export_xlsx", params, rowCount: r.rowCount });
+      await logEvent(store(), { orgId: session.orgId, userId: session.userId, userEmail: session.email, reportId, action: "export_xlsx", params, rowCount: r.rowCount });
       return new NextResponse(new Uint8Array(buffer), {
         headers: {
           "Content-Type": "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
@@ -38,7 +38,7 @@ export async function GET(req: NextRequest, { params }: { params: Promise<{ repo
         },
       });
     }
-    await logEvent(supabaseStore, { orgId: session.orgId, userId: session.userId, userEmail: session.email, reportId, action: "view", params, rowCount: r.rowCount });
+    await logEvent(store(), { orgId: session.orgId, userId: session.userId, userEmail: session.email, reportId, action: "view", params, rowCount: r.rowCount });
     return NextResponse.json(r, { headers: { "Cache-Control": "no-store" } });
   } catch (e) {
     if (e instanceof FilterError) return NextResponse.json({ error: e.message }, { status: 400 });

@@ -1,8 +1,8 @@
-import { forOrg } from "@/lib/db";
+import { store } from "@/lib/store";
 import type { ArData, ArInvoice } from "./build";
 
 /**
- * Reads only from the Supabase cache, only for this org (forOrg). No CRM API calls at render time.
+ * Reads only from the cache, only for this org (store().cache(orgId)). No CRM API calls at render time.
  * Each invoice is joined in memory to its job (deals) for the owner, and for the job name/number and customer
  * when the invoice record itself doesn't carry them (the CRM invoice detail often has only the job id).
  */
@@ -26,7 +26,7 @@ export function joinDeals(invoices: Omit<ArInvoice, "owner_name">[], deals: Deal
 }
 
 export async function load(orgId: string): Promise<ArData> {
-  const q = forOrg(orgId);
+  const q = store().cache(orgId);
   const [invoices, deals] = await Promise.all([
     q.selectAll<Omit<ArInvoice, "owner_name">>("invoices", INVOICE_COLUMNS),
     q.selectAll<DealRef>("deals", "id, name, job_number, account_name, owner_name"),

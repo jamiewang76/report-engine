@@ -1,6 +1,7 @@
-import { db, forOrg } from "@/lib/db";
+import { store } from "@/lib/store";
 import { clientForOrg } from "@/lib/crm/connection";
 import { mapLimit, type CrmClient } from "@/lib/crm/client";
+import type { CacheTable } from "@/lib/store";
 import type { DealDetail, DealListItem, InvoiceDetail, InvoiceSummary } from "@/lib/crm/types";
 
 const CONCURRENCY = 4; // per-org parallel detail calls; keep low to be kind to crm11api
@@ -125,23 +126,20 @@ export function workOrderRow(w: Record<string, unknown>) {
   };
 }
 
-async function upsertAll(orgId: string, table: string, rows: Record<string, unknown>[]) {
-  for (let i = 0; i < rows.length; i += 500) {
-    const { error } = await forOrg(orgId).upsert(table, rows.slice(i, i + 500));
-    if (error) throw error;
-  }
+async function upsertAll(orgId: string, table: CacheTable, rows: Record<string, unknown>[]) {
+  await store().cache(orgId).upsert(table, rows); // chunked by the store
 }
 
 /**
  * Remove cached rows the CRM no longer lists (deleted records). Only after a complete, non-empty list; an empty list is
  * treated as suspicious (API hiccup) and never wipes the cache.
  */
-async function pruneMissing(orgId: string, table: string, listedIds: string[]) {
+async function pruneMissing(orgId: string, table: CacheTable, listedIds: string[]) {
   if (!listedIds.length) return 0;
   const listed = new Set(listedIds);
-  const cached = await forOrg(orgId).selectAll<{ id: string }>(table, "id");
+  const cached = await store().cache(orgId).selectAll<{ id: string }>(table, "id");
   const gone = cached.map((r) => r.id).filter((id) => !listed.has(id));
-  if (gone.length) await forOrg(orgId).deleteIds(table, gone);
+  if (gone.length) await store().cache(orgId).deleteIds(table, gone);
   return gone.length;
 }
 
@@ -200,7 +198,7 @@ export function invoicesNeedingDetail(list: InvoiceSummary[], cached: CachedInvo
  */
 async function syncInvoices(crm: CrmClient, orgId: string) {
   const list = await crm.all<InvoiceSummary>("/api/Invoices", {});
-  const cached = await forOrg(orgId).selectAll<CachedInvoice>("invoices", "id, paid_amount, retainage_amount, last_updated_on");
+  const cached = await store().cache(orgId).selectAll<CachedInvoice>("invoices", "id, paid_amount, retainage_amount, last_updated_on");
   const needsDetail = invoicesNeedingDetail(list, cached);
   const details = await mapLimit(needsDetail, CONCURRENCY, (i) => crm.get<InvoiceDetail>(`/api/Invoices/${i.id}`));
   const byId = new Map(list.map((i) => [i.id, i]));
@@ -213,7 +211,7 @@ async function syncInvoices(crm: CrmClient, orgId: string) {
  * Purchase orders / work orders: the list summary has everything the reports use (amounts, status, dates, vendor, job),
  * so no per-record detail calls. Full list each sync (POs/WOs are light); deleted records are pruned.
  */
-async function syncOrders(crm: CrmClient, orgId: string, path: string, table: string, toRow: (r: Record<string, unknown>) => Record<string, unknown>) {
+async function syncOrders(crm: CrmClient, orgId: string, path: string, table: CacheTable, toRow: (r: Record<string, unknown>) => Record<string, unknown>) {
   const list = await crm.all<Record<string, unknown>>(path, {});
   await upsertAll(orgId, table, list.map(toRow));
   const removed = await pruneMissing(orgId, table, list.map((r) => String(r.id)));
@@ -225,26 +223,20 @@ export const OPTIONAL_TABLES = ["purchase_orders", "work_orders"] as const;
 
 export async function syncOrg(orgId: string, opts: { tables?: Iterable<string> } = {}) {
   const tables = new Set(opts.tables ?? []);
-  const { data: last } = await db()
-    .from("sync_runs")
-    .select("started_at")
-    .eq("org_id", orgId)
-    .eq("status", "ok")
-    .order("started_at", { ascending: false })
-    .limit(1)
-    .maybeSingle();
-  const { data: run } = await db().from("sync_runs").insert({ org_id: orgId }).select("id").single();
+  const since = await store().syncRuns.lastOkStartedAt(orgId);
+  const runId = await store().syncRuns.start(orgId);
   try {
     const crm = await clientForOrg(orgId);
     const counts: Record<string, unknown> = {};
-    counts.deals = await syncDeals(crm, orgId, last?.started_at ?? null);
+    counts.deals = await syncDeals(crm, orgId, since);
     counts.invoices = await syncInvoices(crm, orgId);
     if (tables.has("purchase_orders")) counts.purchase_orders = await syncOrders(crm, orgId, "/api/PurchaseOrders", "purchase_orders", purchaseOrderRow);
     if (tables.has("work_orders")) counts.work_orders = await syncOrders(crm, orgId, "/api/WorkOrders", "work_orders", workOrderRow);
-    await db().from("sync_runs").update({ status: "ok", finished_at: now(), counts }).eq("id", run!.id);
+    await store().syncRuns.finish(runId, { status: "ok", counts });
     return counts;
   } catch (e) {
-    await db().from("sync_runs").update({ status: "error", finished_at: now(), error: String(e) }).eq("id", run!.id);
+    // Record the failure, but never let a failed bookkeeping write hide the sync error itself.
+    await store().syncRuns.finish(runId, { status: "error", error: String(e) }).catch((w) => console.error("[sync] could not record error", orgId, w));
     throw e;
   }
 }

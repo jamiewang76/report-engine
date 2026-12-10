@@ -12,7 +12,7 @@ Custom reports on MeasureSquare CRM data. Customers sign in with their own Measu
 | Cache | Supabase Postgres | Every table keyed by `org_id`; RLS on; refresh tokens AES-256-GCM encrypted |
 | Sync | Vercel cron daily (`/api/sync`) + "Refresh now" (rate-limited to 1 per 15 min per org) | Deals: incremental via `UpdatedStart`. Invoices: full list, detail only for new/open/retainage invoices. Concurrency 4. |
 
-**Safety rules:** CRM tokens never reach the browser. Every query filters by the session's `org_id` (use `forOrg()`), never raw `db()` in report code. Never commit `.env` or `probe-output.json`.
+**Safety rules:** CRM tokens never reach the browser. Every query filters by the session's `org_id` (all data access goes through `store()` in `src/lib/store/`; customer data via `store().cache(orgId)`). Never commit `.env` or `probe-output.json`.
 
 ## Setup
 

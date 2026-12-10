@@ -1,7 +1,7 @@
 import { forbidden, notFound, redirect } from "next/navigation";
 import { getSession } from "@/lib/auth/session";
 import { checkReportAccess, logEvent } from "@/lib/access";
-import { supabaseStore } from "@/lib/access/store";
+import { store } from "@/lib/store";
 import { FilterError } from "@/lib/reports/filters";
 import { resortGroups } from "@/lib/reports/grouping";
 import { runReport } from "@/lib/reports/runner";
@@ -22,7 +22,7 @@ export default async function ReportPage({ params, searchParams }: { params: Pro
   const { report: reportId } = await params;
   const sp = await searchParams;
 
-  const access = await checkReportAccess(supabaseStore, s, reportId);
+  const access = await checkReportAccess(store(), s, reportId);
   if (!access.ok) {
     if (access.status === 401) redirect("/api/auth/login");
     if (access.status === 404) notFound();
@@ -74,7 +74,7 @@ export default async function ReportPage({ params, searchParams }: { params: Pro
     r.main = { ...r.main, groups: resortGroups(r.main.groups, view.sort) };
   }
 
-  await logEvent(supabaseStore, {
+  await logEvent(store(), {
     orgId: session.orgId, userId: session.userId, userEmail: session.email, reportId, action: "view",
     params: { version: r.meta.version, grouping: r.meta.grouping, filters: r.header.filters, tab: view.tab, ...(access.preview ? { preview: true } : {}), ...r.meta.params },
     rowCount: r.rowCount,

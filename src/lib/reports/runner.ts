@@ -1,4 +1,4 @@
-import { db } from "@/lib/db";
+import { store } from "@/lib/store";
 import type { Session } from "@/lib/auth/session";
 import { dataStatus, type DataStatus } from "@/lib/orgs";
 import { dateInTimeZone } from "./format";
@@ -33,13 +33,14 @@ export function syncWarning(sync: DataStatus, now: Date): string | null {
 }
 
 async function companyAndReporter(s: Session) {
-  const [{ data: org }, { data: user }] = await Promise.all([
-    db().from("organizations").select("name").eq("org_id", s.orgId).maybeSingle(),
-    s.name ? Promise.resolve({ data: null }) : db().from("org_users").select("name").eq("org_id", s.orgId).eq("user_id", s.userId).maybeSingle(),
+  // Header names only: a lookup failure falls back to the session values, as before A2.
+  const [org, userName] = await Promise.all([
+    store().orgs.get(s.orgId).catch(() => null),
+    s.name ? Promise.resolve(null) : store().orgs.userName(s.orgId, s.userId).catch(() => null),
   ]);
   return {
-    company: (org?.name as string | undefined) ?? s.orgName ?? s.orgId,
-    reporter: s.name ?? (user?.name as string | undefined) ?? s.email ?? "Unknown user",
+    company: org?.name ?? s.orgName ?? s.orgId,
+    reporter: s.name ?? userName ?? s.email ?? "Unknown user",
   };
 }
 

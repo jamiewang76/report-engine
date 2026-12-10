@@ -1,4 +1,4 @@
-import { db } from "@/lib/db";
+import { store } from "@/lib/store";
 import { encrypt, decrypt } from "@/lib/auth/session";
 import { refreshTokens, type TokenSet } from "@/lib/auth/id4";
 import { CrmClient } from "./client";
@@ -18,7 +18,7 @@ export async function saveConnection(
   userOrgs: CrmOrg[] | null,
 ) {
   if (!t.refresh_token) throw new Error("No refresh token returned — is offline_access granted to this client in id4?");
-  const { error } = await db().from("connections").upsert(
+  await store().connections.upsertSignIn(
     {
       org_id: who.orgId,
       user_id: who.userId,
@@ -31,9 +31,7 @@ export async function saveConnection(
       updated_at: new Date().toISOString(),
       revoked: false,
     },
-    { onConflict: "org_id,user_id" },
   );
-  if (error) throw error;
 }
 
 /** Record that this user switched to `org` (no token stored). Leaves an existing sign-in row's token untouched. */
@@ -42,14 +40,10 @@ export async function saveSwitchedConnection(
   sourceOrgId: string,
   org: CrmOrg,
 ) {
-  const { data: existing } = await db().from("connections").select("refresh_token_enc")
-    .eq("org_id", org.id).eq("user_id", who.userId).maybeSingle();
+  const existing = await store().connections.find(org.id, who.userId);
   const row = { org_id: org.id, user_id: who.userId, email: who.email, user_name: who.name, org_name: org.name, revoked: false, updated_at: new Date().toISOString() };
-  const { error } = existing
-    ? await db().from("connections").update(existing.refresh_token_enc ? row : { ...row, source_org_id: sourceOrgId })
-        .eq("org_id", org.id).eq("user_id", who.userId)
-    : await db().from("connections").insert({ ...row, source_org_id: sourceOrgId });
-  if (error) throw error;
+  if (existing) await store().connections.update(org.id, who.userId, existing.refresh_token_enc ? row : { ...row, source_org_id: sourceOrgId });
+  else await store().connections.insert({ ...row, source_org_id: sourceOrgId });
 }
 
 /**
@@ -63,14 +57,14 @@ async function accessTokenFromSignIn(orgId: string, userId: string): Promise<str
   const key = `${orgId}|${userId}`;
   const hit = tokenCache.get(key);
   if (hit && hit.expiresAt > Date.now()) return hit.token;
-  const { data, error } = await db().from("connections").select("refresh_token_enc")
-    .eq("org_id", orgId).eq("user_id", userId).eq("revoked", false).maybeSingle();
-  if (error || !data?.refresh_token_enc) throw new Error(`No active sign-in connection for org ${orgId}`);
+  const data = await store().connections.findActive(orgId, userId).catch(() => null);
+  if (!data?.refresh_token_enc) throw new Error(`No active sign-in connection for org ${orgId}`);
   const t = await refreshTokens(decrypt(data.refresh_token_enc));
   if (t.refresh_token) {
-    await db().from("connections")
-      .update({ refresh_token_enc: encrypt(t.refresh_token), updated_at: new Date().toISOString() })
-      .eq("org_id", orgId).eq("user_id", userId);
+    // As before A2: a failed write of the rotated token is not fatal for this request (logged, not thrown).
+    await store().connections
+      .update(orgId, userId, { refresh_token_enc: encrypt(t.refresh_token), updated_at: new Date().toISOString() })
+      .catch((e) => console.error("[connection] could not store rotated refresh token", orgId, e));
   }
   tokenCache.set(key, { token: t.access_token, expiresAt: Date.now() + Math.max(0, (t.expires_in ?? 0) - 120) * 1000 });
   return t.access_token;
@@ -78,23 +72,15 @@ async function accessTokenFromSignIn(orgId: string, userId: string): Promise<str
 
 /** Access token scoped to `orgId` for this user: via their own sign-in row, or by switching from its source org. */
 export async function accessTokenFor(orgId: string, userId: string): Promise<string> {
-  const { data, error } = await db().from("connections").select("refresh_token_enc, source_org_id")
-    .eq("org_id", orgId).eq("user_id", userId).eq("revoked", false).maybeSingle();
-  if (error || !data) throw new Error(`No active connection for org ${orgId}`);
+  const data = await store().connections.findActive(orgId, userId).catch(() => null);
+  if (!data) throw new Error(`No active connection for org ${orgId}`);
   if (data.refresh_token_enc) return accessTokenFromSignIn(orgId, userId);
   return switchOrgToken(await accessTokenFromSignIn(data.source_org_id as string, userId), orgId);
 }
 
 /** Get a fresh CRM client for an org using the most recently updated active connection. */
 export async function clientForOrg(orgId: string): Promise<CrmClient> {
-  const { data, error } = await db()
-    .from("connections")
-    .select("user_id")
-    .eq("org_id", orgId)
-    .eq("revoked", false)
-    .order("updated_at", { ascending: false })
-    .limit(1)
-    .single();
-  if (error || !data) throw new Error(`No active connection for org ${orgId}`);
-  return new CrmClient(await accessTokenFor(orgId, data.user_id as string));
+  const userId = await store().connections.latestActiveUserId(orgId).catch(() => null);
+  if (!userId) throw new Error(`No active connection for org ${orgId}`);
+  return new CrmClient(await accessTokenFor(orgId, userId));
 }

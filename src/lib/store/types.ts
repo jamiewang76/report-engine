@@ -1,0 +1,137 @@
+import type { AccessStore, EventAction, NewEvent } from "@/lib/access/store";
+import type { CrmOrg } from "@/lib/crm/orgs";
+
+/**
+ * Repository interface for every data operation the app does (step A2, docs/appwrite-migration.md).
+ * Implementations: Supabase (today) and Appwrite PostgreSQL (A4), chosen by STORE.
+ *
+ * Rules:
+ * - Customer data (the CRM cache, sync runs) is only reachable through methods that take an orgId, and every
+ *   implementation must throw when it is empty. There is no method that reads customer data without one.
+ * - report_events is insert + read only: the EventsRepo has no update or delete methods (tested).
+ * - The admin repo reads access-management tables across orgs (Super Admin console). It never reads cached CRM data.
+ */
+
+export type CacheTable = "deals" | "invoices" | "purchase_orders" | "work_orders";
+
+/** The CRM cache for ONE org. Every query is filtered by that org; upserts force its org_id. */
+export interface CacheRepo {
+  readonly orgId: string;
+  /** Every row of this org, paged internally, ordered by `orderBy` (a unique column). `columns` is a comma list. */
+  selectAll<T = Record<string, unknown>>(table: CacheTable, columns: string, orderBy?: string): Promise<T[]>;
+  /** Insert-or-update by (org_id, id), chunked internally. org_id is overwritten with this repo's org. */
+  upsert(table: CacheTable, rows: Record<string, unknown>[]): Promise<void>;
+  /** Delete this org's rows with these ids (chunked). */
+  deleteIds(table: CacheTable, ids: string[]): Promise<void>;
+}
+
+export type SyncRun = { id: number; status: string; started_at: string; finished_at: string | null; error: string | null };
+
+/** sync_runs, always for one org. */
+export interface SyncRunsRepo {
+  /** started_at of the latest successful run (incremental deal sync starts there). */
+  lastOkStartedAt(orgId: string): Promise<string | null>;
+  /** finished_at of the latest successful run ("Data as of"). */
+  lastOkFinishedAt(orgId: string): Promise<string | null>;
+  /** The most recently started run, any status. */
+  latest(orgId: string): Promise<SyncRun | null>;
+  /** True if any run started at or after `since` (manual-refresh rate limit). */
+  startedSince(orgId: string, since: Date): Promise<boolean>;
+  start(orgId: string): Promise<number>;
+  finish(id: number, result: { status: "ok"; counts: Record<string, unknown> } | { status: "error"; error: string }): Promise<void>;
+}
+
+export type ConnectionRow = {
+  org_id: string;
+  user_id: string;
+  email: string | null;
+  user_name: string | null;
+  org_name: string | null;
+  refresh_token_enc: string | null;
+  source_org_id: string | null;
+  user_orgs: CrmOrg[] | null;
+  revoked: boolean;
+  updated_at: string;
+};
+
+/** connections. Refresh tokens are only ever returned to the server-side CRM connection code. */
+export interface ConnectionsRepo {
+  /** Insert or replace the sign-in row (org, user), keeping user_orgs when not given. */
+  upsertSignIn(row: Omit<ConnectionRow, "user_orgs"> & { user_orgs?: CrmOrg[] }): Promise<void>;
+  /** The row for (org, user), revoked or not (switch-org decides how to update it). */
+  find(orgId: string, userId: string): Promise<Pick<ConnectionRow, "refresh_token_enc"> | null>;
+  insert(row: Omit<ConnectionRow, "refresh_token_enc" | "user_orgs">): Promise<void>;
+  update(orgId: string, userId: string, patch: Partial<Omit<ConnectionRow, "org_id" | "user_id">>): Promise<void>;
+  /** Active (non-revoked) row for (org, user). */
+  findActive(orgId: string, userId: string): Promise<Pick<ConnectionRow, "refresh_token_enc" | "source_org_id"> | null>;
+  /** user_id of the most recently updated active connection for the org (used by sync). */
+  latestActiveUserId(orgId: string): Promise<string | null>;
+  /** user_orgs stored on the user's active sign-in row for homeOrgId. */
+  userOrgs(userId: string, homeOrgId: string): Promise<CrmOrg[] | null>;
+  /** The user's active connections (org id + name). */
+  activeForUser(userId: string): Promise<{ org_id: string; org_name: string | null }[]>;
+  /** Distinct org ids with at least one active connection (nightly sync). */
+  activeOrgIds(): Promise<string[]>;
+}
+
+export type ActivityFilters = { orgId?: string; reportId?: string; user?: string; action?: string; from?: string; to?: string };
+export type ActivityRow = {
+  id: number; org_id: string | null; user_id: string; user_email: string | null; report_id: string | null;
+  action: EventAction; params: Record<string, unknown>; row_count: number | null; created_at: string;
+};
+
+/** report_events: INSERT AND READ ONLY. Never add update or delete methods (see store.test.ts). */
+export interface EventsRepo {
+  insert(e: NewEvent): Promise<void>;
+  hasSince(orgId: string, userId: string, action: EventAction, since: Date): Promise<boolean>;
+  /** Newest first, with the exact total for paging. */
+  page(f: ActivityFilters, page: number, pageSize: number): Promise<{ rows: ActivityRow[]; total: number }>;
+  /** Newest first, at most `limit` rows. */
+  forExport(f: ActivityFilters, limit: number): Promise<ActivityRow[]>;
+}
+
+export type OrgOverview = {
+  org_id: string; name: string;
+  first_seen_at: string | null; last_seen_at: string | null; // first/last sign-in; null if added by an admin and nobody signed in yet
+  added_by: string | null; added_at: string | null;
+  active_reports: number; last_sync_at: string | null; last_export_at: string | null; user_count: number;
+};
+export type OrgUser = { org_id: string; user_id: string; email: string | null; name: string | null; first_seen_at: string; last_seen_at: string };
+export type Assignment = {
+  id: number; org_id: string; report_id: string; config: Record<string, unknown>;
+  assigned_by: string; assigned_at: string; revoked_at: string | null; revoked_by: string | null;
+};
+
+export class AlreadyAssignedError extends Error {}
+
+/** Organizations, users and report assignments: the access-management side (admin console, headers). */
+export interface OrgsRepo {
+  get(orgId: string): Promise<{ org_id: string; name: string } | null>;
+  names(orgIds: string[]): Promise<{ org_id: string; name: string }[]>;
+  /** Insert an org added from the admin console; no-op if it exists. */
+  ensureAddedByAdmin(org: { id: string; name: string }, addedBy: string, at: Date): Promise<void>;
+  overview(): Promise<OrgOverview[]>;
+  overviewOne(orgId: string): Promise<OrgOverview | null>;
+  /** Name contains `term` (case-insensitive) or org id equals it. `term` is already sanitized. */
+  searchOverview(term: string, limit: number): Promise<OrgOverview[]>;
+  userName(orgId: string, userId: string): Promise<string | null>;
+  usersOf(orgIds: string[]): Promise<OrgUser[]>;
+  usersById(userIds: string[]): Promise<{ user_id: string; name: string | null; email: string | null }[]>;
+  assignmentsOf(orgId: string): Promise<Assignment[]>;
+  allActiveAssignments(): Promise<Assignment[]>;
+  activeAssignment(orgId: string, reportId: string): Promise<Pick<Assignment, "id" | "config"> | null>;
+  /** Throws AlreadyAssignedError if an active assignment exists. */
+  insertAssignment(a: { org_id: string; report_id: string; config: Record<string, unknown>; assigned_by: string }): Promise<void>;
+  /** Revoke the active assignment; returns its config, or null if none was active. */
+  revokeAssignment(orgId: string, reportId: string, by: string, at: Date): Promise<Record<string, unknown> | null>;
+  updateAssignmentConfig(id: number, config: Record<string, unknown>): Promise<void>;
+}
+
+export interface Store extends AccessStore {
+  readonly kind: "supabase" | "postgres";
+  cache(orgId: string): CacheRepo;
+  syncRuns: SyncRunsRepo;
+  connections: ConnectionsRepo;
+  events: EventsRepo;
+  orgs: OrgsRepo;
+}

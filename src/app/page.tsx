@@ -3,7 +3,7 @@ import { getSession } from "@/lib/auth/session";
 import { dataStatus } from "@/lib/orgs";
 import { isSuperAdmin, logViewEmpty, visibleReports } from "@/lib/access";
 import { REPORTS } from "@/lib/reports/registry";
-import { supabaseStore } from "@/lib/access/store";
+import { store } from "@/lib/store";
 import AppHeader from "./components/AppHeader";
 import RefreshPanel from "./components/RefreshPanel";
 
@@ -30,10 +30,10 @@ export default async function Home({ searchParams }: { searchParams: Promise<{ e
   }
 
   // Only live reports actively assigned to this org. Reads only: nothing here triggers a CRM sync.
-  const reports = await visibleReports(supabaseStore, s.orgId);
-  if (!reports.length) await logViewEmpty(supabaseStore, s);
+  const reports = await visibleReports(store(), s.orgId);
+  if (!reports.length) await logViewEmpty(store(), s);
   // Super Admins also see built drafts, to preview on the current org without assigning them.
-  const drafts = (await isSuperAdmin(supabaseStore, s)) ? REPORTS.filter((r) => r.status === "draft" && r.build) : [];
+  const drafts = (await isSuperAdmin(store(), s)) ? REPORTS.filter((r) => r.status === "draft" && r.build) : [];
   const status = reports.length ? await dataStatus(s.orgId) : null;
 
   return (

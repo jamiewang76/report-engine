@@ -9,7 +9,7 @@ let m = memoryStore();
 const runReport = vi.fn();
 
 vi.mock("@/lib/auth/session", () => ({ getSession: async () => currentSession }));
-vi.mock("@/lib/access/store", () => ({ get supabaseStore() { return m.store; } }));
+vi.mock("@/lib/store", () => ({ store: () => m.store }));
 vi.mock("@/lib/reports/runner", () => ({ runReport: (...a: unknown[]) => runReport(...a) }));
 
 const { GET } = await import("./route");
