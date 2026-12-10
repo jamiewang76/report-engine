@@ -186,7 +186,7 @@ Each dataset has a **field catalog**: field id, label, type (text, number, money
    Filters combine with AND in the MVP. Any filter can be marked **"Ask when running"** (a runtime prompt, e.g. date range).
 4. **Rows (grouping)**: up to 2 levels. Date fields can group by day / week / month / quarter / year.
 5. **Columns (pivot, optional)**: one field across the top. Dates bucket by month / quarter / year; text fields are allowed if they have ≤ 24 distinct values (otherwise show a message). Row and column totals.
-6. **Values (aggregates)**: sum, count, count distinct, average, min, max, on any aggregatable field.
+6. **Values (aggregates)**: sum, count, count distinct, average, min, max, on any aggregatable field, plus **conditional** sum/count ("count of bids where Status is any of [Open, Sent]"). See Customer requests: Simeone Floors.
 7. **Calculated columns**:
    - **Row formulas** over numeric fields: + − × ÷, parentheses, numeric constants, e.g. `Total − Paid`
    - **Summary formulas** over aggregates, e.g. `SUM(Profit) / SUM(Pre-tax)` as a percent, so margin % totals correctly at every group level
@@ -235,6 +235,25 @@ Ship 3 read-only starter templates every builder org sees, which users can dupli
 2. Jobs won by month by owner (Jobs; filter won date this year; group Owner; pivot won month; sum Contract total)
 3. Purchase orders by vendor by month (POs; group Vendor; pivot order month; sum Pre-tax)
 
+### Customer requests the MVP must cover
+Each request below must be buildable in the builder UI by the customer, without custom code.
+
+**Simeone Floors, Inc.: open bids vs total bids** (added 2026-12-10)
+- They want a report showing **open bids / total bids**, which they can filter, group and sort different ways. For example:
+  - by owner/estimator, customer/GC, pipeline or month
+  - filtered by bid date range, status or tags
+  - sorted by count, amount or ratio
+- Dataset: **Bids** (plus Job fields through the job link).
+- Values: number of open bids, total number of bids, open bid amount, total bid amount, and **open % = open / total** (by count and by amount). The % must total correctly at every group level, so it is a summary formula, not an average of row percents.
+- **Engine requirement this adds: conditional aggregates.** Summary formulas need `COUNT IF` / `SUM IF`, e.g. `COUNT(Bid # WHERE Status is any of [open statuses]) / COUNT(Bid #)`. Without them, an "open vs total" ratio can't be expressed in one report.
+- Add it to the B2 engine tests (conditional count/sum, the ratio at each group level, divide-by-zero → "–") and to the B4 acceptance list (report 4).
+- **Open questions for Simeone:**
+  - Which bid statuses count as "open"? E.g. not Won/Lost/Expired, or only Draft/Sent.
+  - Is "total bids" all bids in the date range, or only those decided plus open?
+  - Do they mean counts, amounts, or both?
+  - Which date filters the period: estimate date or created date?
+- Requested by: Simeone Floors, Inc. Not assigned anywhere until the builder ships (B7).
+
 ### Later (not MVP; keep the design open for these)
 OR filter groups, more than 2 grouping levels, multiple datasets in one report (beyond job fields), scheduled email delivery, dashboards, templates shared across orgs/promoted to the catalog, field-level permissions, bills/expenses/payments/inventory datasets, OData-backed sync.
 
@@ -282,6 +301,7 @@ The step-by-step builder from the spec (Dataset → Columns → Filters → Rows
 1. Invoices this year by month (pivot) by customer (rows), sum Total
 2. Jobs by pipeline → stage with count and sum Amount, filtered to open jobs
 3. Bids by owner with Summary formula margin % = SUM(Profit)/SUM(Pre-tax)
+4. (Simeone Floors) Bids by owner → customer: open bids, total bids and open % = COUNT IF(open)/COUNT(all), by count and by amount. Then regroup it by month and re-sort it by open %, without rebuilding the report.
 Show that each matches a hand check on a small subset of the data.
 
 ## B5. Running templates, "My reports", exports, links
