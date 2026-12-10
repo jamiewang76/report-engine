@@ -1,3 +1,4 @@
+import { p } from "@/lib/basePath";
 import { alignOf, EMPTY, formatDate, formatDateTime, formatValue } from "@/lib/reports/format";
 import { DATE_PRESETS, filtersToQuery, fiscalYearLabel, hasActiveFilters, type FilterContext } from "@/lib/reports/filters";
 import { sortRows } from "@/lib/reports/grouping";
@@ -42,7 +43,7 @@ export default function ReportView({ def, result: r, options, filters, grouping,
   filterContext?: FilterContext;
   preview?: boolean; // Super Admin draft preview
 }) {
-  const base = `/reports/${def.id}`;
+  const base = p(`/reports/${def.id}`);
   const filterQuery = filtersToQuery(def.filters, filters, today, filterContext);
   const details = detailsOf(r, def.rowNoun);
   const activeDetail = details.find((d) => d.id === view.tab);
@@ -63,7 +64,7 @@ export default function ReportView({ def, result: r, options, filters, grouping,
     const q = new URLSearchParams(filterQuery);
     if (grouping.id !== def.groupings.find((g) => g.default)?.id) q.set("group", grouping.id);
     q.set("format", "xlsx");
-    return `/api/reports/${def.id}?${q.toString()}`;
+    return p(`/api/reports/${def.id}?${q.toString()}`);
   })();
   const active = hasActiveFilters(def.filters, filters, today, filterContext);
   const windowFilters = def.filters.filter((f) => f.kind === "window" && filters.windows[f.key]);

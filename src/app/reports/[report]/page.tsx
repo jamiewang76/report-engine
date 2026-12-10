@@ -1,3 +1,4 @@
+import { p } from "@/lib/basePath";
 import { forbidden, notFound, redirect } from "next/navigation";
 import { getSession } from "@/lib/auth/session";
 import { checkReportAccess, logEvent } from "@/lib/access";
@@ -34,7 +35,7 @@ export default async function ReportPage({ params, searchParams }: { params: Pro
     <>
       <AppHeader session={session} />
       <main style={{ maxWidth: 1240, margin: "24px auto", padding: "0 24px 48px" }}>
-        <a href="/" style={{ color: "#667085", fontSize: 13, textDecoration: "none" }}>← All reports</a>
+        <a href={p("/")} style={{ color: "#667085", fontSize: 13, textDecoration: "none" }}>← All reports</a>
         <div style={{ marginTop: 8 }}>{body}</div>
       </main>
     </>
@@ -53,7 +54,7 @@ export default async function ReportPage({ params, searchParams }: { params: Pro
     return shell(
       <div style={{ background: "#fff", border: "1px solid #e4e7ec", borderRadius: 12, padding: 32, textAlign: "center" }}>
         <div style={{ fontWeight: 600 }}>{e.message}</div>
-        <a href={`/reports/${reportId}`} style={{ color: "#1f4fd1", display: "inline-block", marginTop: 8 }}>Clear filters</a>
+        <a href={p(`/reports/${reportId}`)} style={{ color: "#1f4fd1", display: "inline-block", marginTop: 8 }}>Clear filters</a>
       </div>,
     );
   }

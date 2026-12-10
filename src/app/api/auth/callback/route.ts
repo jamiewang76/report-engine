@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
+import { p } from "@/lib/basePath";
 import { exchangeCode, fetchUserInfo, identityFromTokens } from "@/lib/auth/id4";
 import { setSession } from "@/lib/auth/session";
 import { saveConnection } from "@/lib/crm/connection";
@@ -43,7 +44,8 @@ export async function GET(req: NextRequest) {
   const session = { userId: who.userId, orgId: who.orgId, orgName, homeOrgId: who.orgId, email: who.email, name: who.name, superClaim, timeZone: tz };
   await setSession({ ...session, isSuperAdmin: await isSuperAdmin(store(), session) });
   const res = NextResponse.redirect(`${env.appUrl}/`);
-  res.cookies.delete("pkce_verifier");
-  res.cookies.delete("oauth_state");
+  // Same path they were set with in /api/auth/login, or the browser keeps them.
+  res.cookies.delete({ name: "pkce_verifier", path: p("/api/auth") });
+  res.cookies.delete({ name: "oauth_state", path: p("/api/auth") });
   return res;
 }

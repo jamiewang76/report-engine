@@ -1,3 +1,4 @@
+import { p } from "@/lib/basePath";
 import { notFound } from "next/navigation";
 import { requireSuperAdminPage } from "@/lib/admin/guard";
 import { orgDetail, userLabels } from "@/lib/admin/data";
@@ -24,7 +25,7 @@ export default async function AdminOrgDetail({ params, searchParams }: {
   const name = d?.org.name ?? crmOnly!.org.name;
   const active = new Map((d?.active ?? []).map((a) => [a.report_id, a]));
   const labels = await userLabels((d?.history ?? []).flatMap((a) => [a.assigned_by, a.revoked_by ?? ""]));
-  const reportAction = (reportId: string) => `/api/admin/orgs/${encodeURIComponent(orgId)}/reports/${encodeURIComponent(reportId)}`;
+  const reportAction = (reportId: string) => p(`/api/admin/orgs/${encodeURIComponent(orgId)}/reports/${encodeURIComponent(reportId)}`);
   const assignable = REPORTS.filter((r) => r.status === "live" && !active.has(r.id));
   const notYet = REPORTS.filter((r) => r.status === "draft");
   const assigned = REPORTS.filter((r) => active.has(r.id));
@@ -32,7 +33,7 @@ export default async function AdminOrgDetail({ params, searchParams }: {
   return (
     <>
       <AdminNav active="orgs" />
-      <a href="/admin" style={{ ...muted, textDecoration: "none" }}>← Organizations</a>
+      <a href={p("/admin")} style={{ ...muted, textDecoration: "none" }}>← Organizations</a>
       <h1 style={{ fontSize: 22, margin: "6px 0 2px" }}>{name}</h1>
       <div style={{ ...muted, marginBottom: 20 }}>
         Org ID {orgId}
@@ -49,7 +50,7 @@ export default async function AdminOrgDetail({ params, searchParams }: {
         {!assignable.length ? (
           <div style={muted}>Every live report is already assigned to this organization.</div>
         ) : (
-          <form action={`/api/admin/orgs/${encodeURIComponent(orgId)}/assign`} method="post" style={{ display: "grid", gap: 10, margin: 0 }}>
+          <form action={p(`/api/admin/orgs/${encodeURIComponent(orgId)}/assign`)} method="post" style={{ display: "grid", gap: 10, margin: 0 }}>
             {assignable.map((r) => (
               <label key={r.id} style={{ display: "flex", gap: 10, alignItems: "flex-start", cursor: "pointer" }}>
                 <input type="checkbox" name="reportIds" value={r.id} style={{ marginTop: 3 }} />
@@ -120,7 +121,7 @@ export default async function AdminOrgDetail({ params, searchParams }: {
           </div>
 
           <h2 style={{ fontSize: 18, margin: "0 0 10px" }}>
-            Recent activity <a href={`/admin/activity?org=${encodeURIComponent(orgId)}`} style={{ fontSize: 13, fontWeight: 400, color: "#1f4fd1" }}>View all</a>
+            Recent activity <a href={p(`/admin/activity?org=${encodeURIComponent(orgId)}`)} style={{ fontSize: 13, fontWeight: 400, color: "#1f4fd1" }}>View all</a>
           </h2>
           <ActivityTable rows={d.events.rows} hideOrg />
         </>

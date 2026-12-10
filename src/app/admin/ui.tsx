@@ -1,3 +1,4 @@
+import { p } from "@/lib/basePath";
 import type { ConfigSchema, ScalarField } from "@/lib/reports/schema";
 
 export const fmt = (iso: string | null | undefined) =>
@@ -93,9 +94,9 @@ export function AdminNav({ active }: { active: "orgs" | "reports" | "activity" }
   const l = (on: boolean): React.CSSProperties => ({ padding: "6px 12px", borderRadius: 8, textDecoration: "none", fontSize: 14, color: on ? "#1f4fd1" : "#444", background: on ? "#eef4ff" : "transparent", fontWeight: on ? 600 : 400 });
   return (
     <nav style={{ display: "flex", gap: 6, marginBottom: 20 }}>
-      <a href="/admin" style={l(active === "orgs")}>Organizations</a>
-      <a href="/admin/reports" style={l(active === "reports")}>Reports</a>
-      <a href="/admin/activity" style={l(active === "activity")}>Activity log</a>
+      <a href={p("/admin")} style={l(active === "orgs")}>Organizations</a>
+      <a href={p("/admin/reports")} style={l(active === "reports")}>Reports</a>
+      <a href={p("/admin/activity")} style={l(active === "activity")}>Activity log</a>
     </nav>
   );
 }

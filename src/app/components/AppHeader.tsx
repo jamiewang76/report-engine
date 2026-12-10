@@ -1,3 +1,4 @@
+import { p } from "@/lib/basePath";
 import type { Session } from "@/lib/auth/session";
 import { listUserOrgs } from "@/lib/orgs";
 import { isSuperAdmin } from "@/lib/access";
@@ -15,11 +16,11 @@ export default async function AppHeader({ session: s, active }: { session: Sessi
     <header style={{ background: "#fff", borderBottom: "1px solid #e5e5e5" }}>
       <div style={{ maxWidth: 1100, margin: "0 auto", padding: "10px 24px", display: "flex", alignItems: "center", justifyContent: "space-between", gap: 16 }}>
         <div style={{ display: "flex", alignItems: "center", gap: 20 }}>
-          <a href="/" style={{ fontSize: 18, fontWeight: 700, color: "#1a1a1a", textDecoration: "none" }}>Report Engine</a>
+          <a href={p("/")} style={{ fontSize: 18, fontWeight: 700, color: "#1a1a1a", textDecoration: "none" }}>Report Engine</a>
           {admin && (
             <>
-              <a href="/" style={link(active !== "admin")}>Reports</a>
-              <a href="/admin" style={link(active === "admin")}>Admin</a>
+              <a href={p("/")} style={link(active !== "admin")}>Reports</a>
+              <a href={p("/admin")} style={link(active === "admin")}>Admin</a>
             </>
           )}
         </div>

@@ -1,4 +1,5 @@
 "use client";
+import { p } from "@/lib/basePath";
 
 import { useRouter } from "next/navigation";
 import { useEffect, useState } from "react";
@@ -21,7 +22,7 @@ export default function RefreshPanel({ status }: { status: DataStatus }) {
     setBusy(true);
     setMessage(null);
     try {
-      const res = await fetch("/api/sync", { method: "POST" });
+      const res = await fetch(p("/api/sync"), { method: "POST" });
       const body = await res.json().catch(() => ({}));
       if (!res.ok) setMessage({ text: body.error ?? "Refresh failed.", error: true });
       else setMessage({ text: "Data refreshed.", error: false });

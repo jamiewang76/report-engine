@@ -1,4 +1,5 @@
 "use client";
+import { p } from "@/lib/basePath";
 
 import { useRouter } from "next/navigation";
 import { useEffect, useRef, useState } from "react";
@@ -12,7 +13,7 @@ export function RefreshButton({ running }: { running: boolean }) {
     setBusy(true);
     setMsg(null);
     try {
-      const res = await fetch("/api/sync", { method: "POST" });
+      const res = await fetch(p("/api/sync"), { method: "POST" });
       const body = await res.json().catch(() => ({}));
       setMsg(res.ok ? { text: "Data refreshed.", error: false } : { text: body.error ?? "Refresh failed.", error: true });
       router.refresh();
@@ -44,7 +45,7 @@ export function PreparingData({ running }: { running: boolean }) {
   useEffect(() => {
     if (!started.current && !running) {
       started.current = true;
-      fetch("/api/sync", { method: "POST" })
+      fetch(p("/api/sync"), { method: "POST" })
         .then(async (res) => { if (!res.ok && res.status !== 429) setNote((await res.json().catch(() => ({}))).error ?? "Couldn't start the data sync."); })
         .catch(() => setNote("Couldn't start the data sync."))
         .finally(() => router.refresh());

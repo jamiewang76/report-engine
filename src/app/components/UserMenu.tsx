@@ -1,4 +1,5 @@
 "use client";
+import { p } from "@/lib/basePath";
 
 import { useEffect, useRef, useState } from "react";
 import type { CrmOrg } from "@/lib/crm/orgs";
@@ -66,7 +67,7 @@ export default function UserMenu({ name, email, currentOrg, orgs }: Props) {
             o.id === currentOrg.id ? (
               <div key={o.id} style={{ ...item, cursor: "default", fontWeight: 600 }}>✓ {o.name}</div>
             ) : (
-              <form key={o.id} action="/api/auth/switch-org" method="post" style={{ margin: 0 }} onSubmit={() => setSwitching(o.id)}>
+              <form key={o.id} action={p("/api/auth/switch-org")} method="post" style={{ margin: 0 }} onSubmit={() => setSwitching(o.id)}>
                 <input type="hidden" name="orgId" value={o.id} />
                 <button type="submit" disabled={!!switching} style={{ ...item, paddingLeft: 26, color: switching && switching !== o.id ? "#aaa" : "#1a1a1a" }}>
                   {switching === o.id ? `Switching to ${o.name}…` : o.name}
@@ -77,7 +78,7 @@ export default function UserMenu({ name, email, currentOrg, orgs }: Props) {
           {!shown.length && <div style={{ ...item, color: "#888", cursor: "default" }}>No matches</div>}
         </div>
         <hr style={{ border: 0, borderTop: "1px solid #eee", margin: "4px 0" }} />
-        <a href="/api/auth/logout" style={item}>Sign out</a>
+        <a href={p("/api/auth/logout")} style={item}>Sign out</a>
       </div>
     </details>
   );

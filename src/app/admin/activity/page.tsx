@@ -1,3 +1,4 @@
+import { p } from "@/lib/basePath";
 import { requireSuperAdminPage } from "@/lib/admin/guard";
 import { activity, orgOverview, type ActivityFilters } from "@/lib/admin/data";
 import { REPORTS } from "@/lib/reports/registry";
@@ -54,15 +55,15 @@ export default async function AdminActivity({ searchParams }: { searchParams: Pr
         <label style={muted}>From<br /><input type="date" name="from" defaultValue={q.from ?? ""} style={input} /></label>
         <label style={muted}>To<br /><input type="date" name="to" defaultValue={q.to ?? ""} style={input} /></label>
         <button type="submit" style={button(true)}>Filter</button>
-        <a href="/admin/activity" style={{ ...button(), textDecoration: "none" }}>Clear</a>
-        <a href={`/api/admin/activity?${csv.toString()}`} style={{ ...button(), textDecoration: "none", marginLeft: "auto" }}>Export CSV</a>
+        <a href={p("/admin/activity")} style={{ ...button(), textDecoration: "none" }}>Clear</a>
+        <a href={p(`/api/admin/activity?${csv.toString()}`)} style={{ ...button(), textDecoration: "none", marginLeft: "auto" }}>Export CSV</a>
       </form>
 
       <div style={{ ...muted, marginBottom: 8 }}>{result.total.toLocaleString()} events · page {result.page} of {pages} · times in PT</div>
       <ActivityTable rows={result.rows} orgNames={orgNames} />
       <div style={{ display: "flex", gap: 8, justifyContent: "flex-end", marginTop: 12 }}>
-        {page > 1 && <a href={`/admin/activity?${qs({ page: String(page - 1) })}`} style={{ ...button(), textDecoration: "none" }}>← Newer</a>}
-        {page < pages && <a href={`/admin/activity?${qs({ page: String(page + 1) })}`} style={{ ...button(), textDecoration: "none" }}>Older →</a>}
+        {page > 1 && <a href={p(`/admin/activity?${qs({ page: String(page - 1) })}`)} style={{ ...button(), textDecoration: "none" }}>← Newer</a>}
+        {page < pages && <a href={p(`/admin/activity?${qs({ page: String(page + 1) })}`)} style={{ ...button(), textDecoration: "none" }}>Older →</a>}
       </div>
     </>
   );

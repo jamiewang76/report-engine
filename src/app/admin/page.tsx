@@ -1,3 +1,4 @@
+import { p } from "@/lib/basePath";
 import { requireSuperAdminPage } from "@/lib/admin/guard";
 import { orgOverview, usersByOrg } from "@/lib/admin/data";
 import { searchOrgsForAdmin } from "@/lib/admin/orgLookup";
@@ -13,7 +14,7 @@ export default async function AdminOrganizations({ searchParams }: { searchParam
   const seen = (o: { first_seen_at: string | null; added_at: string | null }) => o.first_seen_at ?? o.added_at ?? "";
   const fresh = orgs.filter((o) => Number(o.active_reports) === 0).sort((a, b) => seen(b).localeCompare(seen(a)));
   const freshUsers = await usersByOrg(fresh.map((o) => o.org_id));
-  const link = (id: string) => `/admin/orgs/${encodeURIComponent(id)}`;
+  const link = (id: string) => p(`/admin/orgs/${encodeURIComponent(id)}`);
 
   return (
     <>
@@ -21,7 +22,7 @@ export default async function AdminOrganizations({ searchParams }: { searchParam
       <form method="get" style={{ display: "flex", gap: 8, marginBottom: 12 }}>
         <input name="q" defaultValue={q} placeholder="Find any CRM organization by name or org ID" autoComplete="off" style={{ ...input, flex: 1, fontSize: 14, padding: "8px 10px" }} />
         <button type="submit" style={button(true)}>Search</button>
-        {q && <a href="/admin" style={{ ...button(), textDecoration: "none" }}>Clear</a>}
+        {q && <a href={p("/admin")} style={{ ...button(), textDecoration: "none" }}>Clear</a>}
       </form>
       {search && (
         <div style={{ ...card, padding: 0, marginBottom: 28 }}>
