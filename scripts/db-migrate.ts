@@ -60,7 +60,10 @@ async function main() {
     let ran = 0;
     for (const m of migrationFiles()) {
       const sql = fs.readFileSync(m.file, "utf8");
-      const sha = crypto.createHash("sha256").update(sql).digest("hex");
+      // Line endings normalized: Git on Windows may check files out with CRLF, which must not count as a change.
+      const sha = crypto.createHash("sha256").update(sql.replace(/
+/g, "
+")).digest("hex");
       const prev = applied.get(m.name);
       if (prev) {
         if (prev !== sha) throw new Error(`${m.dir}/${m.name} changed after it was applied (${prev.slice(0, 8)} → ${sha.slice(0, 8)}). Add a new migration instead.`);
