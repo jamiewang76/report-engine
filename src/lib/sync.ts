@@ -221,9 +221,13 @@ async function syncOrders(crm: CrmClient, orgId: string, path: string, table: Ca
 /** Cache tables that are synced on demand (only when an org's reports need them). Deals and invoices always sync. */
 export const OPTIONAL_TABLES = ["purchase_orders", "work_orders"] as const;
 
-export async function syncOrg(orgId: string, opts: { tables?: Iterable<string> } = {}) {
+/**
+ * `full`: ignore the last successful run and fetch every deal (first sync into an empty cache, e.g. after the
+ * Supabase → Appwrite copy, which copies sync_runs but not the cached CRM data).
+ */
+export async function syncOrg(orgId: string, opts: { tables?: Iterable<string>; full?: boolean } = {}) {
   const tables = new Set(opts.tables ?? []);
-  const since = await store().syncRuns.lastOkStartedAt(orgId);
+  const since = opts.full ? null : await store().syncRuns.lastOkStartedAt(orgId);
   const runId = await store().syncRuns.start(orgId);
   try {
     const crm = await clientForOrg(orgId);
