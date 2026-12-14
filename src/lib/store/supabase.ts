@@ -3,7 +3,7 @@ import type { CrmOrg } from "@/lib/crm/orgs";
 import {
   AlreadyAssignedError,
   type ActivityFilters, type ActivityRow, type Assignment, type CacheRepo, type CacheTable, type ConnectionsRepo,
-  type EventsRepo, type OrgOverview, type OrgsRepo, type OrgUser, type Store, type SyncRun, type SyncRunsRepo,
+  type EventsRepo, type OrgOverview, type TemplatesRepo, type OrgsRepo, type OrgUser, type Store, type SyncRun, type SyncRunsRepo,
 } from "./types";
 
 /**
@@ -265,6 +265,16 @@ const orgs: OrgsRepo = {
   },
 };
 
+// ---------- report_templates: not on Supabase ----------
+
+const notOnSupabase = async (): Promise<never> => {
+  throw new Error("The Report Builder needs STORE=postgres (report_templates exists only on Appwrite PostgreSQL)");
+};
+const templates: TemplatesRepo = {
+  listVisible: notOnSupabase, getVisible: notOnSupabase, create: notOnSupabase, update: notOnSupabase,
+  softDelete: notOnSupabase, recordRun: notOnSupabase, allForOrg: notOnSupabase, restore: notOnSupabase,
+};
+
 // ---------- the store ----------
 
 export const supabaseStore: Store = {
@@ -274,6 +284,7 @@ export const supabaseStore: Store = {
   connections,
   events,
   orgs,
+  templates,
 
   // AccessStore (access-control logic in src/lib/access)
   async activeAssignments(orgId) {

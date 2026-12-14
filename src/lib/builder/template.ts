@@ -1,0 +1,250 @@
+import { z } from "zod";
+import { aggregatesFor, canGroup, canPivot, catalogFor, CAPABILITIES, DATASETS, fieldMap, type CustomField, type DatasetId, type Field, type FieldType } from "./catalog";
+import { parseFormula } from "./formula";
+
+/**
+ * Report Builder template definition, schemaVersion 1 (B1). Stored as JSON in report_templates.definition.
+ * `validateTemplate` checks the shape (zod) and then the meaning against the dataset's field catalog for the org,
+ * returning every problem as a plain-English message that names the field by its label.
+ */
+
+export const SCHEMA_VERSION = 1;
+export const LIMITS = { columns: 30, filters: 20, groupBy: 2, values: 20, formulas: 10, sort: 3, topN: 1000, whereFilters: 5 } as const;
+
+export const TEXT_OPS = ["is", "is_not", "any_of", "contains", "is_empty", "is_not_empty"] as const;
+export const NUMBER_OPS = ["eq", "ne", "gt", "gte", "lt", "lte", "between", "is_empty", "is_not_empty"] as const;
+export const DATE_OPS = ["on", "before", "after", "between", "preset", "is_empty", "is_not_empty"] as const;
+export const BOOLEAN_OPS = ["is_true", "is_false"] as const;
+export const TAG_OPS = ["has_any", "has_all"] as const;
+export const DATE_PRESETS = [
+  "today", "this_week", "this_month", "last_month", "this_quarter", "last_quarter",
+  "this_year", "year_to_date", "last_year", "last_n_days", "next_n_days",
+] as const;
+export const GROUP_BUCKETS = ["day", "week", "month", "quarter", "year"] as const;
+export const PIVOT_BUCKETS = ["month", "quarter", "year"] as const;
+
+const OPS_BY_TYPE: Record<FieldType, readonly string[]> = {
+  text: TEXT_OPS, number: NUMBER_OPS, money: NUMBER_OPS, percent: NUMBER_OPS, date: DATE_OPS, boolean: BOOLEAN_OPS, tags: TAG_OPS,
+};
+const ALL_OPS = [...new Set([...TEXT_OPS, ...NUMBER_OPS, ...DATE_OPS, ...BOOLEAN_OPS, ...TAG_OPS])] as [string, ...string[]];
+const OP_LABEL: Record<string, string> = {
+  is: "is", is_not: "is not", any_of: "is any of", contains: "contains", is_empty: "is empty", is_not_empty: "is not empty",
+  eq: "=", ne: "≠", gt: ">", gte: "≥", lt: "<", lte: "≤", between: "between", on: "on", before: "before", after: "after",
+  preset: "relative date", is_true: "is yes", is_false: "is no", has_any: "has any of", has_all: "has all of",
+};
+const TYPE_LABEL: Record<FieldType, string> = {
+  text: "text fields", number: "numbers", money: "money fields", percent: "percents", date: "dates", boolean: "yes/no fields", tags: "tags",
+};
+
+// ---------- shape ----------
+
+const fieldRef = z.string().min(1).max(100);
+const valueId = z.string().regex(/^[a-z][a-z0-9_]{0,39}$/, "use lowercase letters, digits and _ (start with a letter)");
+const label = z.string().trim().min(1).max(80);
+const format = z.enum(["money", "number", "percent", "date", "text"]);
+
+const filterShape = z.object({
+  field: fieldRef,
+  op: z.enum(ALL_OPS),
+  value: z.unknown().optional(),
+  ask: z.boolean().optional(), // "Ask when running": the value is a runtime prompt (value = default, optional)
+  label: label.optional(),
+}).strict();
+
+export const templateSchema = z.object({
+  schemaVersion: z.literal(SCHEMA_VERSION),
+  dataset: z.enum(Object.keys(DATASETS) as [DatasetId, ...DatasetId[]]),
+  columns: z.array(z.object({ ref: fieldRef, label: label.optional(), format: format.optional() }).strict()).max(LIMITS.columns).default([]),
+  filters: z.array(filterShape).max(LIMITS.filters).default([]),
+  groupBy: z.array(z.object({ field: fieldRef, bucket: z.enum(GROUP_BUCKETS).optional() }).strict()).max(LIMITS.groupBy).default([]),
+  pivot: z.object({ field: fieldRef, bucket: z.enum(PIVOT_BUCKETS).optional() }).strict().optional(),
+  values: z.array(z.object({
+    id: valueId,
+    agg: z.enum(["sum", "count", "count_distinct", "avg", "min", "max"]),
+    field: fieldRef.optional(), // omitted for count = number of records
+    where: z.array(filterShape.omit({ ask: true, label: true })).max(LIMITS.whereFilters).optional(), // conditional (SUM IF / COUNT IF)
+    label: label.optional(),
+    format: format.optional(),
+  }).strict()).max(LIMITS.values).default([]),
+  rowFormulas: z.array(z.object({ id: valueId, label, expr: z.string(), format: format.default("number") }).strict()).max(LIMITS.formulas).default([]),
+  summaryFormulas: z.array(z.object({ id: valueId, label, expr: z.string(), format: format.default("number") }).strict()).max(LIMITS.formulas).default([]),
+  sort: z.array(z.object({ ref: fieldRef, dir: z.enum(["asc", "desc"]) }).strict()).max(LIMITS.sort).default([]),
+  topN: z.number().int().min(1).max(LIMITS.topN).optional(),
+  chart: z.object({ type: z.enum(["bar", "line"]), values: z.array(valueId).min(1).max(2) }).strict().optional(),
+}).strict();
+
+export type TemplateDefinition = z.infer<typeof templateSchema>;
+export type TemplateFilter = TemplateDefinition["filters"][number];
+export type ValidationResult = { ok: true; value: TemplateDefinition; fields: Field[] } | { ok: false; errors: string[] };
+
+// ---------- meaning ----------
+
+const DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
+const isDate = (v: unknown): v is string => typeof v === "string" && DATE_RE.test(v) && !Number.isNaN(Date.parse(`${v}T00:00:00Z`))
+  && new Date(`${v}T00:00:00Z`).toISOString().startsWith(v);
+const isNum = (v: unknown): v is number => typeof v === "number" && Number.isFinite(v);
+const isText = (v: unknown): v is string => typeof v === "string" && v.trim().length > 0 && v.length <= 200;
+const isTextList = (v: unknown, max: number) => Array.isArray(v) && v.length >= 1 && v.length <= max && v.every(isText);
+
+/** Why this filter value is invalid, or null if fine. */
+function badValue(type: FieldType, op: string, v: unknown): string | null {
+  if (op === "is_empty" || op === "is_not_empty" || op === "is_true" || op === "is_false") return v === undefined || v === null ? null : "takes no value";
+  switch (type) {
+    case "text":
+      if (op === "any_of") return isTextList(v, 100) ? null : "needs a list of 1–100 values";
+      return isText(v) ? null : "needs a value (up to 200 characters)";
+    case "number": case "money": case "percent":
+      if (op === "between") return Array.isArray(v) && v.length === 2 && isNum(v[0]) && isNum(v[1]) && v[0] <= v[1] ? null : "needs two numbers, low to high";
+      return isNum(v) ? null : "needs a number";
+    case "date":
+      if (op === "between") return Array.isArray(v) && v.length === 2 && isDate(v[0]) && isDate(v[1]) && v[0] <= v[1] ? null : "needs two dates (YYYY-MM-DD), earliest first";
+      if (op === "preset") {
+        const p = v as { preset?: string; n?: unknown } | undefined;
+        if (!p || typeof p !== "object" || !DATE_PRESETS.includes(p.preset as never)) return `needs one of: ${DATE_PRESETS.join(", ")}`;
+        const needsN = p.preset === "last_n_days" || p.preset === "next_n_days";
+        if (needsN) return Number.isInteger(p.n) && (p.n as number) >= 1 && (p.n as number) <= 3650 ? null : "needs a number of days (1–3650)";
+        return p.n === undefined ? null : "takes no number of days";
+      }
+      return isDate(v) ? null : "needs a date (YYYY-MM-DD)";
+    case "tags":
+      return isTextList(v, 50) ? null : "needs a list of 1–50 tags";
+    default:
+      return "has an unsupported value";
+  }
+}
+
+/**
+ * Validate a template definition for one org (its Job custom fields extend the catalog).
+ * Returns the parsed definition (with defaults filled in) or a list of messages.
+ */
+export function validateTemplate(input: unknown, customFields: readonly CustomField[] = []): ValidationResult {
+  const parsed = templateSchema.safeParse(input);
+  if (!parsed.success) {
+    return { ok: false, errors: parsed.error.issues.map((i) => `${i.path.length ? `${i.path.join(".")}: ` : ""}${i.message}`) };
+  }
+  const t = parsed.data;
+  const fields = catalogFor(t.dataset, customFields);
+  const byId = fieldMap(fields);
+  const errors: string[] = [];
+  const name = (f: Field) => `"${f.label}"`;
+
+  const field = (ref: string, where: string): Field | null => {
+    const f = byId.get(ref);
+    if (!f) errors.push(`${where}: "${ref}" isn't a field of ${DATASETS[t.dataset].label}`);
+    return f ?? null;
+  };
+
+  const checkFilter = (flt: { field: string; op: string; value?: unknown; ask?: boolean }, where: string) => {
+    const f = field(flt.field, where);
+    if (!f) return;
+    if (!CAPABILITIES[f.type].filterable) { errors.push(`${where} (${name(f)}): this field can't be filtered`); return; }
+    if (!OPS_BY_TYPE[f.type].includes(flt.op)) {
+      errors.push(`${where} (${name(f)}): "${OP_LABEL[flt.op] ?? flt.op}" isn't available for ${TYPE_LABEL[f.type]}`);
+      return;
+    }
+    if (flt.ask && flt.value === undefined) return; // asked when running; no default
+    const bad = badValue(f.type, flt.op, flt.value);
+    if (bad) errors.push(`${where} (${name(f)} ${OP_LABEL[flt.op]}): ${bad}`);
+  };
+
+  // ids of values and formulas: unique, and never shadowing a field id
+  const ids = new Set<string>();
+  for (const [kind, list] of [["Value", t.values], ["Calculated column", t.rowFormulas], ["Summary formula", t.summaryFormulas]] as const) {
+    for (const x of list) {
+      if (byId.has(x.id)) errors.push(`${kind} "${x.id}": this id is already a field name; pick another`);
+      else if (ids.has(x.id)) errors.push(`${kind} "${x.id}": the id is used twice`);
+      ids.add(x.id);
+    }
+  }
+
+  // filters
+  t.filters.forEach((flt, i) => checkFilter(flt, `Filter ${i + 1}`));
+
+  // row formulas: numeric fields and earlier row formulas
+  const rowIds = new Set<string>();
+  const numeric = (f: Field | undefined) => !!f && (f.type === "number" || f.type === "money" || f.type === "percent");
+  for (const rf of t.rowFormulas) {
+    const p = parseFormula(rf.expr);
+    if (!p.ok) { errors.push(`Calculated column "${rf.label}": ${p.error}`); continue; }
+    for (const r of p.refs) {
+      if (rowIds.has(r)) continue;
+      const f = byId.get(r);
+      if (!f) errors.push(`Calculated column "${rf.label}": "${r}" isn't a field or an earlier calculated column`);
+      else if (!numeric(f)) errors.push(`Calculated column "${rf.label}": ${name(f)} isn't a number, so it can't be used in a formula`);
+    }
+    rowIds.add(rf.id);
+  }
+
+  // columns: fields or row formulas
+  t.columns.forEach((c, i) => { if (!rowIds.has(c.ref)) field(c.ref, `Column ${i + 1}`); });
+  const dupCols = t.columns.map((c) => c.ref).filter((r, i, a) => a.indexOf(r) !== i);
+  if (dupCols.length) errors.push(`Columns: ${[...new Set(dupCols)].map((r) => `"${byId.get(r)?.label ?? r}"`).join(", ")} added more than once`);
+
+  // values (aggregates), optionally conditional
+  const valueIds = new Set<string>();
+  t.values.forEach((v, i) => {
+    const where = `Value ${i + 1}${v.label ? ` ("${v.label}")` : ""}`;
+    if (!v.field) {
+      if (v.agg !== "count") errors.push(`${where}: choose a field to ${v.agg.replace("_", " ")}`);
+    } else {
+      const f = rowIds.has(v.field) ? null : field(v.field, where);
+      if (f && !aggregatesFor(f).includes(v.agg)) {
+        errors.push(`${where}: ${name(f)} can't be ${({ sum: "summed", avg: "averaged", min: "used for a minimum", max: "used for a maximum", count: "counted", count_distinct: "counted" } as const)[v.agg]}`
+          + (f.type === "percent" && (v.agg === "sum" || v.agg === "avg") ? "; use a summary formula (e.g. SUM(Profit) / SUM(Pre-tax)) so the total is weighted" : ""));
+      }
+      if (rowIds.has(v.field) && v.agg === "count_distinct") errors.push(`${where}: count distinct isn't available for calculated columns`);
+    }
+    (v.where ?? []).forEach((w, j) => checkFilter(w, `${where}, condition ${j + 1}`));
+    valueIds.add(v.id);
+  });
+
+  // summary formulas: over values and earlier summary formulas
+  const summaryIds = new Set<string>();
+  for (const sf of t.summaryFormulas) {
+    const p = parseFormula(sf.expr);
+    if (!p.ok) { errors.push(`Summary formula "${sf.label}": ${p.error}`); continue; }
+    for (const r of p.refs) {
+      if (!valueIds.has(r) && !summaryIds.has(r)) errors.push(`Summary formula "${sf.label}": "${r}" isn't a value or an earlier summary formula`);
+    }
+    summaryIds.add(sf.id);
+  }
+
+  // grouping and pivot
+  const groupFields = new Set<string>();
+  t.groupBy.forEach((g, i) => {
+    const where = `Row grouping ${i + 1}`;
+    const f = field(g.field, where);
+    if (!f) return;
+    if (!canGroup(f)) errors.push(`${where}: ${name(f)} can't be grouped (only text, date and yes/no fields)`);
+    if (f.type === "date" && !g.bucket) errors.push(`${where}: choose how to group ${name(f)} (day, week, month, quarter or year)`);
+    if (f.type !== "date" && g.bucket) errors.push(`${where}: ${name(f)} isn't a date, so it can't be grouped by ${g.bucket}`);
+    if (groupFields.has(g.field)) errors.push(`${where}: ${name(f)} is already a grouping level`);
+    groupFields.add(g.field);
+  });
+  if (t.pivot) {
+    const f = field(t.pivot.field, "Columns across the top");
+    if (f) {
+      if (!canPivot(f)) errors.push(`Columns across the top: ${name(f)} can't be used (only text, date and yes/no fields)`);
+      if (f.type === "date" && !t.pivot.bucket) errors.push(`Columns across the top: choose month, quarter or year for ${name(f)}`);
+      if (f.type !== "date" && t.pivot.bucket) errors.push(`Columns across the top: ${name(f)} isn't a date, so it can't be split by ${t.pivot.bucket}`);
+      if (groupFields.has(t.pivot.field)) errors.push(`Columns across the top: ${name(f)} is already a row grouping`);
+    }
+    if (!t.values.length) errors.push("Columns across the top: add at least one value (e.g. a sum or count) to show in the columns");
+  }
+
+  if (!t.columns.length && !t.values.length) errors.push("Add at least one column or value");
+  if (t.summaryFormulas.length && !t.values.length) errors.push("Summary formulas need at least one value");
+
+  // sort, top N, chart
+  const sortable = new Set([...t.columns.map((c) => c.ref), ...valueIds, ...summaryIds, ...groupFields]);
+  t.sort.forEach((s, i) => {
+    if (!sortable.has(s.ref)) errors.push(`Sort ${i + 1}: "${byId.get(s.ref)?.label ?? s.ref}" isn't a column, value, summary formula or grouping in this report`);
+  });
+  if (t.topN && !t.sort.length) errors.push("Top N needs a sort (which rows are the top ones?)");
+  if (t.chart) {
+    if (!t.groupBy.length && !t.pivot) errors.push("Chart: add a row grouping or columns across the top to chart");
+    for (const id of t.chart.values) if (!valueIds.has(id) && !summaryIds.has(id)) errors.push(`Chart: "${id}" isn't a value or summary formula`);
+  }
+
+  return errors.length ? { ok: false, errors } : { ok: true, value: t, fields };
+}

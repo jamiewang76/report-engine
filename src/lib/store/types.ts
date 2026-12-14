@@ -127,6 +127,39 @@ export interface OrgsRepo {
   updateAssignmentConfig(id: number, config: Record<string, unknown>): Promise<void>;
 }
 
+export type TemplateVisibility = "org" | "private";
+export type TemplateRow = {
+  id: string; org_id: string; created_by: string; created_by_name: string | null;
+  name: string; description: string; visibility: TemplateVisibility;
+  definition: Record<string, unknown>; schema_version: number;
+  created_at: string; updated_at: string; deleted_at: string | null; deleted_by: string | null;
+  last_run_at: string | null; run_count: number;
+};
+export type NewTemplate = Pick<TemplateRow, "created_by" | "created_by_name" | "name" | "description" | "visibility" | "definition" | "schema_version">;
+export type TemplatePatch = Partial<Pick<TemplateRow, "name" | "description" | "visibility" | "definition" | "schema_version">>;
+
+/**
+ * report_templates (Report Builder), always for one org. Visibility: 'org' templates are seen by everyone in the org,
+ * 'private' only by their creator; only the creator edits or deletes (src/lib/builder/access.ts has the same rules).
+ * Deletes are soft (deleted_at); a Super Admin can restore.
+ */
+export interface TemplatesRepo {
+  /** Not deleted, and shared or this user's own; newest first. */
+  listVisible(orgId: string, userId: string): Promise<TemplateRow[]>;
+  /** The template if this user may see it, else null (other org, deleted, someone else's private, or not an id). */
+  getVisible(orgId: string, userId: string, id: string): Promise<TemplateRow | null>;
+  create(orgId: string, t: NewTemplate): Promise<TemplateRow>;
+  /** Creator only; null if not found, not theirs or deleted. */
+  update(orgId: string, userId: string, id: string, patch: TemplatePatch): Promise<TemplateRow | null>;
+  /** Creator only; false if not found, not theirs or already deleted. */
+  softDelete(orgId: string, userId: string, id: string): Promise<boolean>;
+  recordRun(orgId: string, id: string): Promise<void>;
+  /** Super Admin support view: every template of the org, including private and deleted ones. */
+  allForOrg(orgId: string): Promise<TemplateRow[]>;
+  /** Super Admin: undo a soft delete. */
+  restore(orgId: string, id: string): Promise<boolean>;
+}
+
 export interface Store extends AccessStore {
   readonly kind: "supabase" | "postgres";
   cache(orgId: string): CacheRepo;
@@ -134,4 +167,5 @@ export interface Store extends AccessStore {
   connections: ConnectionsRepo;
   events: EventsRepo;
   orgs: OrgsRepo;
+  templates: TemplatesRepo;
 }

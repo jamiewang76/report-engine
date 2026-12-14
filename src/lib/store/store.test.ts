@@ -64,6 +64,16 @@ describe("report_events is insert + read only", () => {
   });
 });
 
+describe("report_templates: soft delete only", () => {
+  it("the templates repository has no hard-delete method", () => {
+    expect(Object.keys(supabaseStore.templates).filter((m) => /^(delete|remove|destroy|purge|truncate)/i.test(m))).toEqual([]);
+  });
+
+  it("templates are not available on Supabase", async () => {
+    await expect(supabaseStore.templates.listVisible("org", "u")).rejects.toThrow(/STORE=postgres/);
+  });
+});
+
 describe("customer data requires an orgId", () => {
   it("cache() throws without an org", () => {
     expect(() => supabaseStore.cache("")).toThrow(/orgId required/);

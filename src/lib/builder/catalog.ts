@@ -1,0 +1,282 @@
+import { daysBetween, isoDate, subMoney } from "@/lib/reports/format";
+
+/**
+ * Report Builder field catalogs (B1). Only fields listed here can be used in a template (whitelist).
+ *
+ * - A field reads from the org's CRM cache: a cache column, a path in the record's raw CRM JSON, or a computed value.
+ * - Non-Job datasets also offer every Job field as `job.<id>` through the record's job link (blank when no job).
+ * - Per-org Job custom fields (discovered in B0 from deals.raw.properties) appear as `custom.<key>` / `job.custom.<key>`.
+ * - Labels use the CRM's own terms (Job, Invoice, PO…), never internal ones (deal, org_id).
+ */
+
+export type FieldType = "text" | "number" | "money" | "percent" | "date" | "boolean" | "tags";
+export type DatasetId = "jobs" | "invoices" | "purchase_orders" | "work_orders" | "bids" | "quotes" | "change_orders";
+export type RecordLink = "job" | "invoice" | "purchase_order" | "work_order" | "bid" | "quote" | "change_order";
+export type Aggregate = "sum" | "count" | "count_distinct" | "avg" | "min" | "max";
+
+/** Run-time context for computed values. */
+export type FieldContext = { asOf: string /* YYYY-MM-DD in the org's time zone */; tagNames?: ReadonlyMap<string, string> };
+export type CacheRow = Record<string, unknown> & { raw?: Record<string, unknown> };
+
+export type FieldSource =
+  | { column: string }
+  | { raw: string; cents?: boolean } // dotted path in the raw CRM record; cents → dollars
+  | { compute: (row: CacheRow, ctx: FieldContext) => unknown; columns: string[] };
+
+export type Field = {
+  id: string;
+  label: string;
+  type: FieldType;
+  source: FieldSource;
+  /** Record number columns that link to the record in the CRM. */
+  link?: RecordLink;
+  /** Overrides of the type's default capabilities (see CAPABILITIES). */
+  groupable?: boolean;
+  pivotable?: boolean;
+  description?: string;
+};
+
+export type Dataset = {
+  id: DatasetId;
+  label: string;
+  rowNoun: string;
+  /** The cache table this dataset reads. */
+  table: string;
+  /** Synced today? Bids, Quotes and Change Orders arrive with B0. */
+  synced: boolean;
+  /** How a record finds its Job: deal id column, else (POs carry no job id) the job number. Absent for Jobs. */
+  jobLink?: { dealIdColumn: string; jobNumberColumn?: string };
+  fields: Field[];
+};
+
+export type CustomField = { key: string; label: string; type: Extract<FieldType, "text" | "number" | "money" | "date" | "boolean"> };
+
+/** What each type can do by default. Percents never sum or average (CLAUDE.md: percent totals are weighted). */
+export const CAPABILITIES: Record<FieldType, { filterable: boolean; groupable: boolean; pivotable: boolean; aggregates: Aggregate[] }> = {
+  text:    { filterable: true, groupable: true,  pivotable: true,  aggregates: ["count", "count_distinct"] },
+  number:  { filterable: true, groupable: false, pivotable: false, aggregates: ["sum", "count", "count_distinct", "avg", "min", "max"] },
+  money:   { filterable: true, groupable: false, pivotable: false, aggregates: ["sum", "count", "count_distinct", "avg", "min", "max"] },
+  percent: { filterable: true, groupable: false, pivotable: false, aggregates: ["count", "min", "max"] },
+  date:    { filterable: true, groupable: true,  pivotable: true,  aggregates: ["count", "count_distinct", "min", "max"] },
+  boolean: { filterable: true, groupable: true,  pivotable: true,  aggregates: ["count"] },
+  tags:    { filterable: true, groupable: false, pivotable: false, aggregates: ["count"] },
+};
+
+export const canGroup = (f: Field) => f.groupable ?? CAPABILITIES[f.type].groupable;
+export const canPivot = (f: Field) => f.pivotable ?? CAPABILITIES[f.type].pivotable;
+export const aggregatesFor = (f: Field) => CAPABILITIES[f.type].aggregates;
+
+// ---------- helpers ----------
+
+const col = (id: string, label: string, type: FieldType, extra: Partial<Field> = {}): Field => ({ id, label, type, source: { column: id }, ...extra });
+const raw = (id: string, label: string, type: FieldType, path: string, extra: Partial<Field> = {}): Field =>
+  ({ id, label, type, source: { raw: path, cents: type === "money" }, ...extra });
+const num = (v: unknown) => (v == null || v === "" || !Number.isFinite(Number(v)) ? null : Number(v));
+
+/** Invoice open balance = total − paid − credits applied (cents-safe). */
+export const openBalance = (r: CacheRow) =>
+  r.amount == null ? null : subMoney(r.amount, r.paid_amount ?? 0, r.credit_applied ?? 0);
+
+// ---------- datasets ----------
+
+const JOB_FIELDS: Field[] = [
+  col("job_number", "Job #", "text", { link: "job" }),
+  col("name", "Job name", "text"),
+  col("account_name", "Customer / GC", "text"),
+  col("pipeline_name", "Pipeline", "text"),
+  col("stage_name", "Stage", "text"),
+  col("owner_name", "Owner", "text"),
+  col("estimator_name", "Estimator", "text"),
+  col("created_on", "Created", "date"),
+  col("bid_due_at", "Bid due", "date"),
+  col("closing_date", "Closing date", "date"),
+  col("expected_win_date", "Expected win date", "date"),
+  col("won_date", "Won date", "date"),
+  col("lost_date", "Lost date", "date"),
+  col("is_closed", "Closed", "boolean"),
+  col("closed_date", "Closed date", "date"),
+  raw("amount", "Amount", "money", "amount"),
+  col("contract_total", "Contract total", "money"),
+  col("contract_total_with_co", "Contract total incl. COs", "money"),
+  col("material_cost", "Est. material cost", "money"),
+  col("labor_cost", "Est. labor cost", "money"),
+  col("other_cost", "Est. other cost", "money"),
+  col("win_probability", "Win probability", "percent", { description: "As entered in the CRM (0–100)." }),
+  raw("lost_reason", "Lost reason", "text", "lostReason"),
+  {
+    id: "tags", label: "Tags", type: "tags",
+    source: {
+      columns: ["raw"],
+      compute: (r, ctx) => {
+        const ids = Array.isArray(r.raw?.labels) ? (r.raw!.labels as unknown[]).map(String) : [];
+        return ids.map((id) => ctx.tagNames?.get(id) ?? id);
+      },
+    },
+  },
+];
+
+const INVOICE_FIELDS: Field[] = [
+  col("number", "Invoice #", "text", { link: "invoice" }),
+  col("invoice_date", "Invoice date", "date"),
+  col("due_date", "Due date", "date"),
+  col("status", "Status", "text"),
+  col("account_name", "Customer", "text"),
+  col("is_deposit", "Deposit", "boolean"),
+  col("pre_tax_total", "Pre-tax", "money"),
+  col("tax_amount", "Tax", "money"),
+  col("amount", "Total", "money"),
+  col("paid_amount", "Paid", "money"),
+  col("credit_applied", "Credits applied", "money"),
+  { id: "open_balance", label: "Open balance", type: "money", source: { columns: ["amount", "paid_amount", "credit_applied"], compute: openBalance },
+    description: "Total − Paid − Credits applied." },
+  col("retainage_amount", "Retainage", "money"),
+  col("retainage_due_date", "Retainage due date", "date"),
+  {
+    id: "days_past_due", label: "Days past due", type: "number",
+    source: {
+      columns: ["amount", "paid_amount", "credit_applied", "due_date"],
+      compute: (r, ctx) => {
+        const due = isoDate(r.due_date); // same calendar-date rule as A/R Aging
+        if (!due || (openBalance(r) ?? 0) <= 0) return null;
+        return Math.max(0, daysBetween(due, ctx.asOf));
+      },
+    },
+    description: "Days from the due date to the report date, for invoices with an open balance; blank when nothing is owed.",
+  },
+  col("payment_term", "Terms", "text"),
+];
+
+const PO_FIELDS: Field[] = [
+  col("number", "PO #", "text", { link: "purchase_order" }),
+  col("vendor_name", "Vendor", "text"),
+  col("vendor_ref_number", "Vendor ref #", "text"),
+  col("category", "Category", "text"),
+  col("status", "Status", "text"),
+  col("order_date", "Order date", "date"),
+  col("ship_date", "Ship date", "date"),
+  col("pre_tax_total", "Pre-tax", "money"),
+  col("amount", "Total", "money"),
+];
+
+const WO_FIELDS: Field[] = [
+  col("number", "WO #", "text", { link: "work_order" }),
+  col("contractor_name", "Subcontractor / installer", "text"),
+  col("type", "Type", "text"),
+  col("status", "Status", "text"),
+  col("order_date", "Order date", "date"),
+  col("start_date_time", "Start", "date"),
+  col("end_date_time", "End", "date"),
+  col("pre_tax_total", "Pre-tax", "money"),
+  col("amount", "Total", "money"),
+];
+
+// Bids, Quotes, Change Orders: cache tables and columns are created by B0 with these names.
+const BID_FIELDS: Field[] = [
+  col("number", "Bid #", "text", { link: "bid" }),
+  col("title", "Title", "text"),
+  col("status", "Status", "text"),
+  col("owner_name", "Owner", "text"),
+  col("estimate_date", "Estimate date", "date"),
+  col("expired_date", "Expired date", "date"),
+  col("pre_tax_total", "Pre-tax", "money"),
+  col("amount", "Total", "money"),
+  col("profit", "Profit", "money"),
+  col("margin_pct", "Margin %", "percent", { description: "Per bid. For a total, use a summary formula: SUM(Profit) / SUM(Pre-tax)." }),
+  col("material_cost", "Material", "money"),
+  col("labor_cost", "Labor", "money"),
+];
+
+const QUOTE_FIELDS: Field[] = [
+  col("number", "Quote #", "text", { link: "quote" }),
+  col("title", "Title", "text"),
+  col("status", "Status", "text"),
+  col("owner_name", "Owner", "text"),
+  col("estimate_date", "Estimate date", "date"),
+  col("expired_date", "Expired date", "date"),
+  col("pre_tax_total", "Pre-tax", "money"),
+  col("amount", "Total", "money"),
+];
+
+const CO_FIELDS: Field[] = [
+  col("number", "CO #", "text", { link: "change_order" }),
+  col("title", "Title", "text"),
+  col("status", "Status", "text"),
+  col("co_date", "Date", "date"),
+  col("pre_tax_total", "Pre-tax", "money"),
+  col("amount", "Total", "money"),
+];
+
+const DEAL_LINK = { dealIdColumn: "deal_id" };
+
+export const DATASETS: Record<DatasetId, Dataset> = {
+  jobs: { id: "jobs", label: "Jobs", rowNoun: "job", table: "deals", synced: true, fields: JOB_FIELDS },
+  invoices: { id: "invoices", label: "Invoices", rowNoun: "invoice", table: "invoices", synced: true, jobLink: DEAL_LINK, fields: INVOICE_FIELDS },
+  purchase_orders: { id: "purchase_orders", label: "Purchase Orders", rowNoun: "PO", table: "purchase_orders", synced: true,
+    jobLink: { dealIdColumn: "deal_id", jobNumberColumn: "job_number" }, fields: PO_FIELDS },
+  work_orders: { id: "work_orders", label: "Work Orders", rowNoun: "WO", table: "work_orders", synced: true,
+    jobLink: { dealIdColumn: "deal_id", jobNumberColumn: "job_number" }, fields: WO_FIELDS },
+  bids: { id: "bids", label: "Bids", rowNoun: "bid", table: "bids", synced: false, jobLink: DEAL_LINK, fields: BID_FIELDS },
+  quotes: { id: "quotes", label: "Quotes", rowNoun: "quote", table: "quotes", synced: false, jobLink: DEAL_LINK, fields: QUOTE_FIELDS },
+  change_orders: { id: "change_orders", label: "Change Orders", rowNoun: "change order", table: "change_orders", synced: false, jobLink: DEAL_LINK, fields: CO_FIELDS },
+};
+
+/** Shown in the dataset picker as "Coming soon" (not available from the CRM API yet). */
+export const COMING_SOON: { label: string; reason: string }[] = [
+  { label: "Bills", reason: "Not available from the MeasureSquare CRM API yet." },
+  { label: "Expenses", reason: "Not available from the MeasureSquare CRM API yet." },
+  { label: "Payments by date", reason: "The CRM API returns invoice totals paid, not individual payment records." },
+  { label: "Inventory", reason: "Stock levels aren't available from the CRM API yet." },
+];
+
+// ---------- catalog for one org ----------
+
+const customField = (c: CustomField): Field => ({
+  id: `custom.${c.key}`, label: c.label, type: c.type,
+  source: { raw: `properties.${c.key}`, cents: false },
+});
+
+const CUSTOM_KEY = /^[A-Za-z0-9_]{1,64}$/;
+
+/**
+ * The fields a template on this dataset can use, for one org: the dataset's own fields, the org's Job custom fields,
+ * and (non-Job datasets) every Job field as `job.<id>`.
+ */
+export function catalogFor(dataset: DatasetId, customFields: readonly CustomField[] = []): Field[] {
+  const ds = DATASETS[dataset];
+  if (!ds) throw new Error(`Unknown dataset ${JSON.stringify(dataset)}`);
+  const jobFields = [...JOB_FIELDS, ...customFields.filter((c) => CUSTOM_KEY.test(c.key)).map(customField)];
+  if (dataset === "jobs") return jobFields;
+  return [
+    ...ds.fields,
+    ...jobFields.map((f) => ({ ...f, id: `job.${f.id}`, label: `Job: ${f.label}`, link: f.link })),
+  ];
+}
+
+/** Field lookup by id for one catalog. */
+export const fieldMap = (fields: Field[]) => new Map(fields.map((f) => [f.id, f]));
+
+/** Read one field's value from a cache row (the job's row for `job.` fields is resolved by the engine). */
+export function readField(f: Field, row: CacheRow, ctx: FieldContext): unknown {
+  const s = f.source;
+  if ("column" in s) return row[s.column] ?? null;
+  if ("raw" in s) {
+    let v: unknown = row.raw;
+    for (const k of s.raw.split(".")) v = v && typeof v === "object" && Object.hasOwn(v, k) ? (v as Record<string, unknown>)[k] : undefined; // own keys only (no __proto__/constructor)
+    if (v === undefined || v === "") return null;
+    if (s.cents) return num(v) == null ? null : Math.round(Number(v)) / 100;
+    return v;
+  }
+  return s.compute(row, ctx) ?? null;
+}
+
+/** Cache columns needed to read these fields. */
+export function columnsFor(fields: Field[]): string[] {
+  const out = new Set<string>(["id"]);
+  for (const f of fields) {
+    const s = f.source;
+    if ("column" in s) out.add(s.column);
+    else if ("raw" in s) out.add("raw");
+    else s.columns.forEach((c) => out.add(c));
+  }
+  return [...out];
+}

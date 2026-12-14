@@ -234,6 +234,63 @@ describe.skipIf(!URL)("postgres store (live, rolled back)", () => {
     await expect(raw(null, (q) => q("insert into super_admins (user_id) values ('__re_test_user__')"))).rejects.toThrow(/permission denied/);
   });
 
+  // ---------- report_templates (B1) ----------
+
+  it("templates: visibility (shared/private), creator-only edit/delete, soft delete + restore, org scoping", async () => {
+    await s.upsertOrganization(A, "Alpha", new Date(T));
+    await s.upsertOrganization(B, "Beta", new Date(T));
+    const def = { schemaVersion: 1, dataset: "invoices", columns: [{ ref: "number" }] };
+    const base = { created_by_name: null, description: "", definition: def, schema_version: 1 };
+    const shared = await s.templates.create(A, { ...base, created_by: "ann", name: "Shared one", visibility: "org" });
+    const priv = await s.templates.create(A, { ...base, created_by: "ann", name: "Ann only", visibility: "private" });
+    const other = await s.templates.create(B, { ...base, created_by: "ann", name: "Org B", visibility: "org" });
+    expect(shared).toMatchObject({ org_id: A, created_by: "ann", visibility: "org", definition: def, run_count: 0, deleted_at: null });
+    expect(shared.id).toMatch(/^[0-9a-f-]{36}$/);
+
+    const names = async (org: string, user: string) => (await s.templates.listVisible(org, user)).map((t) => t.name).sort();
+    expect(await names(A, "ann")).toEqual(["Ann only", "Shared one"]);
+    expect(await names(A, "bob")).toEqual(["Shared one"]);
+    expect(await names(B, "ann")).toEqual(["Org B"]);
+
+    expect(await s.templates.getVisible(A, "bob", shared.id)).toMatchObject({ name: "Shared one" });
+    expect(await s.templates.getVisible(A, "bob", priv.id)).toBeNull();      // someone else's private
+    expect(await s.templates.getVisible(A, "ann", other.id)).toBeNull();     // another org's, even for its creator
+    expect(await s.templates.getVisible(A, "ann", "not-a-uuid")).toBeNull();
+    // second wall: with org A set, B's template doesn't exist even for an unfiltered query
+    expect(await raw(A, (q) => q("select id from report_templates where id = $1", [other.id]))).toEqual([]);
+
+    expect(await s.templates.update(A, "bob", shared.id, { name: "Hijacked" })).toBeNull();   // not the creator
+    expect(await s.templates.update(B, "ann", shared.id, { name: "Cross-org" })).toBeNull();  // wrong org
+    const upd = await s.templates.update(A, "ann", shared.id, { name: "Renamed", visibility: "private", definition: { ...def, topN: 5 } });
+    expect(upd).toMatchObject({ name: "Renamed", visibility: "private", definition: { ...def, topN: 5 } });
+    expect(await names(A, "bob")).toEqual([]);
+
+    await s.templates.recordRun(A, priv.id);
+    await s.templates.recordRun(B, priv.id); // wrong org: no effect
+    expect((await s.templates.getVisible(A, "ann", priv.id))?.run_count).toBe(1);
+
+    expect(await s.templates.softDelete(A, "bob", priv.id)).toBe(false);
+    expect(await s.templates.softDelete(A, "ann", priv.id)).toBe(true);
+    expect(await s.templates.softDelete(A, "ann", priv.id)).toBe(false);    // already deleted
+    expect(await s.templates.getVisible(A, "ann", priv.id)).toBeNull();
+    expect(await s.templates.update(A, "ann", priv.id, { name: "x" })).toBeNull();
+    expect((await s.templates.allForOrg(A)).map((t) => [t.name, t.deleted_by])).toEqual(expect.arrayContaining([["Ann only", "ann"]]));
+    expect(await s.templates.restore(B, priv.id)).toBe(false);
+    expect(await s.templates.restore(A, priv.id)).toBe(true);
+    expect(await s.templates.getVisible(A, "ann", priv.id)).toMatchObject({ deleted_at: null, deleted_by: null });
+
+    // the app role can't hard-delete, and RLS refuses a row for another org
+    await expect(raw(A, (q) => q("delete from report_templates where id = $1", [shared.id]))).rejects.toThrow(/permission denied/);
+    await expect(raw(A, (q) => q("insert into report_templates (org_id, created_by, name, definition, schema_version) values ($1, 'x', 'x', '{}', 1)", [B]))).rejects.toThrow(/row-level security/);
+  });
+
+  it("report_events accepts the builder's actions", async () => {
+    for (const action of ["template_create", "builder_run", "builder_export_csv"] as const) {
+      await s.events.insert({ orgId: A, userId: "u1", userEmail: null, reportId: "report-builder", action, params: { templateId: "t" }, rowCount: 1 });
+    }
+    expect((await s.events.page({ orgId: A, action: "builder_run" }, 1, 10)).total).toBe(1);
+  });
+
   it("production path: through the pooler, app.org_id is per transaction and never leaks to the next one", async () => {
     const pool = new pg.Pool({ ...pgConfig(URL), max: 1 }); // one connection, so both transactions share it
     try {

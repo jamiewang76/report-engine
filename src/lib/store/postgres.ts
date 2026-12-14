@@ -4,6 +4,7 @@ import {
   AlreadyAssignedError,
   type ActivityFilters, type ActivityRow, type Assignment, type CacheRepo, type CacheTable, type ConnectionsRepo,
   type EventsRepo, type OrgOverview, type OrgsRepo, type OrgUser, type Store, type SyncRun, type SyncRunsRepo,
+  type TemplateRow, type TemplatesRepo,
 } from "./types";
 
 /**
@@ -341,6 +342,58 @@ export function createPostgresStore(tx: Executor, opts: PostgresStoreOptions = {
     },
   };
 
+  // ---------- report_templates (Report Builder) ----------
+  // Same visibility rules as src/lib/builder/access.ts: shared ('org') or own; creator-only edit/delete; soft delete.
+  const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+  const VISIBLE = "deleted_at is null and (visibility = 'org' or created_by = $2)";
+  const templates: TemplatesRepo = {
+    listVisible(orgId, userId) {
+      requireOrg(orgId);
+      return all<TemplateRow>(orgId, `select * from report_templates where org_id = $1 and ${VISIBLE} order by updated_at desc`, [orgId, userId]);
+    },
+    async getVisible(orgId, userId, id) {
+      requireOrg(orgId);
+      if (!UUID.test(id)) return null;
+      return one<TemplateRow>(orgId, `select * from report_templates where org_id = $1 and ${VISIBLE} and id = $3`, [orgId, userId, id]);
+    },
+    async create(orgId, t) {
+      requireOrg(orgId);
+      const r = await one<TemplateRow>(orgId,
+        "insert into report_templates (org_id, created_by, created_by_name, name, description, visibility, definition, schema_version) values ($1, $2, $3, $4, $5, $6, $7, $8) returning *",
+        [orgId, t.created_by, t.created_by_name, t.name, t.description, t.visibility, param(t.definition), t.schema_version]);
+      return r!;
+    },
+    async update(orgId, userId, id, patch) {
+      requireOrg(orgId);
+      if (!UUID.test(id)) return null;
+      const cols = (["name", "description", "visibility", "definition", "schema_version"] as const).filter((c) => patch[c] !== undefined);
+      return one<TemplateRow>(orgId,
+        `update report_templates set ${[...cols.map((c, i) => `${c} = ${i + 4}`), "updated_at = now()"].join(", ")}
+         where org_id = $1 and created_by = $2 and id = $3 and deleted_at is null returning *`,
+        [orgId, userId, id, ...cols.map((c) => param(patch[c]))]);
+    },
+    async softDelete(orgId, userId, id) {
+      requireOrg(orgId);
+      if (!UUID.test(id)) return false;
+      return !!(await one(orgId, "update report_templates set deleted_at = now(), deleted_by = $2 where org_id = $1 and created_by = $2 and id = $3 and deleted_at is null returning id",
+        [orgId, userId, id]));
+    },
+    async recordRun(orgId, id) {
+      requireOrg(orgId);
+      if (!UUID.test(id)) return;
+      await all(orgId, "update report_templates set last_run_at = now(), run_count = run_count + 1 where org_id = $1 and id = $2", [orgId, id]);
+    },
+    allForOrg(orgId) {
+      requireOrg(orgId);
+      return all<TemplateRow>(orgId, "select * from report_templates where org_id = $1 order by updated_at desc", [orgId]);
+    },
+    async restore(orgId, id) {
+      requireOrg(orgId);
+      if (!UUID.test(id)) return false;
+      return !!(await one(orgId, "update report_templates set deleted_at = null, deleted_by = null where org_id = $1 and id = $2 and deleted_at is not null returning id", [orgId, id]));
+    },
+  };
+
   return {
     kind: "postgres",
     cache,
@@ -348,6 +401,7 @@ export function createPostgresStore(tx: Executor, opts: PostgresStoreOptions = {
     connections,
     events,
     orgs,
+    templates,
 
     async activeAssignments(orgId) {
       requireOrg(orgId);
