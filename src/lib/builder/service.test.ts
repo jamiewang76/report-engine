@@ -1,0 +1,218 @@
+import { beforeEach, describe, expect, it } from "vitest";
+import type { Session } from "@/lib/auth/session";
+import type { NewEvent } from "@/lib/access/store";
+import type { Store, TemplateRow } from "@/lib/store/types";
+import { canEdit, canView } from "./access";
+import type { CacheRow } from "./catalog";
+import {
+  _clearRunCache, createTemplate, csvCell, deleteTemplate, duplicateTemplate, exportCsv, getCatalog, getTemplate,
+  listTemplates, preview, runSaved, updateTemplate, type Deps,
+} from "./service";
+
+/**
+ * B3 acceptance: every permission case of the /api/builder routes (via the service they call), plus logging.
+ * Decision 2026-12-14: every signed-in org may use the builder (no assignment) — it replaces "no builder assigned → 403".
+ */
+
+const ann: Session = { userId: "ann", orgId: "A", email: "ann@a.example", name: "Ann", timeZone: "America/Los_Angeles" };
+const bob: Session = { ...ann, userId: "bob", email: "bob@a.example", name: "Bob" };
+const eve: Session = { userId: "eve", orgId: "B", email: "eve@b.example", name: "Eve" }; // another org
+const DEF = { schemaVersion: 1, dataset: "invoices", columns: [{ ref: "number" }, { ref: "amount" }], values: [{ id: "total", agg: "sum", field: "amount" }] };
+const NOW = new Date("2026-04-01T03:00:00Z"); // Mar 31 in Los Angeles
+
+const ROWS: CacheRow[] = [
+  { org_id: "A", id: "i1", number: "=HYPERLINK(\"x\")", amount: 10, status: "Sent", invoice_date: "2026-03-01T00:00:00+00:00" },
+  { org_id: "A", id: "i2", number: "INV-2", amount: 5.5, status: "Paid", invoice_date: "2026-01-01T00:00:00+00:00" },
+  { org_id: "B", id: "i9", number: "B-SECRET", amount: 999, status: "Sent", invoice_date: "2026-03-01T00:00:00+00:00" },
+];
+
+/** In-memory store with the same template rules as the Postgres one (src/lib/builder/access.ts). */
+function memStore(kind: Store["kind"] = "postgres") {
+  const templates: TemplateRow[] = [];
+  const events: NewEvent[] = [];
+  let seq = 0;
+  const viewer = (orgId: string, userId: string) => ({ orgId, userId });
+  const s = {
+    kind,
+    events,
+    templates: {
+      async listVisible(orgId: string, userId: string) { return templates.filter((t) => canView(t, viewer(orgId, userId))); },
+      async getVisible(orgId: string, userId: string, id: string) { return templates.find((t) => t.id === id && canView(t, viewer(orgId, userId))) ?? null; },
+      async create(orgId: string, t: Omit<TemplateRow, "id">) {
+        const row = { ...t, id: `00000000-0000-4000-8000-${String(++seq).padStart(12, "0")}`, org_id: orgId, created_at: NOW.toISOString(), updated_at: `${NOW.toISOString()}#${seq}`, deleted_at: null, deleted_by: null, last_run_at: null, run_count: 0 } as TemplateRow;
+        templates.push(row);
+        return row;
+      },
+      async update(orgId: string, userId: string, id: string, patch: Partial<TemplateRow>) {
+        const t = templates.find((x) => x.id === id && canEdit(x, viewer(orgId, userId)));
+        if (!t) return null;
+        Object.assign(t, Object.fromEntries(Object.entries(patch).filter(([, v]) => v !== undefined)), { updated_at: `${NOW.toISOString()}#${++seq}` });
+        return t;
+      },
+      async softDelete(orgId: string, userId: string, id: string) {
+        const t = templates.find((x) => x.id === id && canEdit(x, viewer(orgId, userId)));
+        if (!t) return false;
+        t.deleted_at = NOW.toISOString(); t.deleted_by = userId;
+        return true;
+      },
+      async recordRun(orgId: string, id: string) { const t = templates.find((x) => x.id === id && x.org_id === orgId); if (t) t.run_count++; },
+    },
+    syncRuns: { lastOkFinishedAt: async (orgId: string) => (orgId === "C" ? null : "2026-03-31T09:33:00+00:00") },
+    orgs: { get: async (orgId: string) => ({ org_id: orgId, name: `Company ${orgId}` }), userName: async () => null },
+    insertEvent: async (e: NewEvent) => { events.push(e); },
+  };
+  return s as unknown as Store & { events: NewEvent[] };
+}
+
+let store: ReturnType<typeof memStore>;
+let loads = 0;
+const deps = (): Deps => ({
+  store, now: () => NOW,
+  load: async (_s, orgId) => { loads++; return { rows: ROWS.filter((r) => r.org_id === orgId), jobs: [] }; },
+});
+const make = async (s: Session, extra: object = {}) => (await createTemplate(deps(), s, { name: "Open invoices", definition: DEF, ...extra })).body as { template: { id: string } };
+
+beforeEach(() => { store = memStore(); loads = 0; _clearRunCache(); });
+
+describe("signed in, and only where the builder runs", () => {
+  it("401 for every call without a session", async () => {
+    const d = deps();
+    for (const r of await Promise.all([
+      getCatalog(d, null), listTemplates(d, null), getTemplate(d, null, "x"), createTemplate(d, null, {}), updateTemplate(d, null, "x", {}),
+      deleteTemplate(d, null, "x"), duplicateTemplate(d, null, "x"), runSaved(d, null, "x", {}), preview(d, null, DEF, {}), exportCsv(d, null, "x", {}),
+    ])) expect(r.status).toBe(401);
+  });
+
+  it("404 on a deployment without the Appwrite database (the builder needs STORE=postgres)", async () => {
+    store = memStore("supabase");
+    expect((await listTemplates(deps(), ann)).status).toBe(404);
+  });
+
+  it("any signed-in org can use it: no assignment needed", async () => {
+    expect((await getCatalog(deps(), eve)).status).toBe(200);
+    expect((await createTemplate(deps(), eve, { name: "Mine", definition: DEF })).status).toBe(201);
+  });
+});
+
+describe("visibility, ownership and org scoping", () => {
+  it("another org's template is 404 everywhere (never 403: its existence isn't revealed)", async () => {
+    const { template } = await make(ann);
+    const d = deps();
+    for (const r of await Promise.all([
+      getTemplate(d, eve, template.id), updateTemplate(d, eve, template.id, { name: "x" }), deleteTemplate(d, eve, template.id),
+      duplicateTemplate(d, eve, template.id), runSaved(d, eve, template.id, {}), exportCsv(d, eve, template.id, {}),
+    ])) expect(r.status).toBe(404);
+    expect((await listTemplates(d, eve)).body).toEqual({ templates: [] });
+  });
+
+  it("a colleague can see and run a shared template but not edit or delete it (403), and can duplicate it", async () => {
+    const { template } = await make(ann);
+    expect((await getTemplate(deps(), bob, template.id)).body).toMatchObject({ template: { mine: false, canEdit: false, createdBy: "Ann" } });
+    expect((await runSaved(deps(), bob, template.id, {})).status).toBe(200);
+    const up = await updateTemplate(deps(), bob, template.id, { name: "Mine now" });
+    expect(up).toMatchObject({ status: 403, body: { error: expect.stringMatching(/Only the person who created this report/) } });
+    expect((await deleteTemplate(deps(), bob, template.id)).status).toBe(403);
+    const dup = await duplicateTemplate(deps(), bob, template.id);
+    expect(dup).toMatchObject({ status: 201, body: { template: { name: "Copy of Open invoices", mine: true, canEdit: true } } });
+  });
+
+  it("a private template is hidden from colleagues (not listed, 404)", async () => {
+    const { template } = await make(ann, { visibility: "private", name: "Ann's own" });
+    expect(((await listTemplates(deps(), bob)).body as { templates: unknown[] }).templates).toEqual([]);
+    expect((await getTemplate(deps(), bob, template.id)).status).toBe(404);
+    expect((await runSaved(deps(), bob, template.id, {})).status).toBe(404);
+    expect((await duplicateTemplate(deps(), bob, template.id)).status).toBe(404);
+    expect(((await listTemplates(deps(), ann)).body as { templates: { name: string }[] }).templates.map((t) => t.name)).toEqual(["Ann's own"]);
+  });
+
+  it("the creator edits and deletes; deleted templates disappear", async () => {
+    const { template } = await make(ann);
+    expect(await updateTemplate(deps(), ann, template.id, { name: "  Renamed  ", visibility: "private" })).toMatchObject({ status: 200, body: { template: { name: "Renamed", visibility: "private" } } });
+    expect((await deleteTemplate(deps(), ann, template.id)).status).toBe(200);
+    expect((await getTemplate(deps(), ann, template.id)).status).toBe(404);
+  });
+
+  it("the org always comes from the session: a request can't save into or read another org", async () => {
+    const r = await createTemplate(deps(), ann, { name: "x", definition: DEF, org_id: "B", orgId: "B" } as never);
+    expect(r.status).toBe(201);
+    expect(((await listTemplates(deps(), eve)).body as { templates: unknown[] }).templates).toEqual([]);
+    const run = await runSaved(deps(), ann, (r.body as { template: { id: string } }).template.id, {});
+    expect(JSON.stringify(run.body)).not.toContain("B-SECRET");
+  });
+});
+
+describe("validation", () => {
+  it("400 with every problem listed", async () => {
+    const r = await createTemplate(deps(), ann, { name: " ", visibility: "everyone", definition: { ...DEF, columns: [{ ref: "vendor_name" }] } });
+    expect(r).toMatchObject({ status: 400, body: { errors: ["Name: required, up to 120 characters", expect.stringMatching(/^Visibility/), 'Column 1: "vendor_name" isn\'t a field of Invoices'] } });
+    expect(store.events).toEqual([]);
+  });
+
+  it("bad 'Ask when running' values are 400, not a crash", async () => {
+    const { template } = await make(ann, { definition: { ...DEF, filters: [{ field: "invoice_date", op: "between", ask: true }] } });
+    expect(await runSaved(deps(), ann, template.id, { 0: ["2026-03-31", "2026-01-01"] })).toMatchObject({ status: 400, body: { errors: [expect.stringMatching(/earliest first/)] } });
+    expect(await runSaved(deps(), ann, template.id, { 5: "x" })).toMatchObject({ status: 400 });
+    expect(await runSaved(deps(), ann, template.id, { 0: ["2026-03-01", "2026-03-31"] })).toMatchObject({ status: 200, body: { result: { rowCount: 1 } } });
+  });
+
+  it("409 until the org's data has been synced once", async () => {
+    const c: Session = { ...ann, orgId: "C" };
+    expect(await preview(deps(), c, DEF, {})).toMatchObject({ status: 409, body: { error: expect.stringMatching(/still being prepared/) } });
+  });
+});
+
+describe("running, logging and caching", () => {
+  it("run: header in the org's time zone, preview rows only, run recorded and logged", async () => {
+    const { template } = await make(ann);
+    const r = await runSaved(deps(), ann, template.id, {});
+    expect(r.status).toBe(200);
+    const body = r.body as { result: { status: string; totals: Record<string, number>; rows?: unknown; preview: unknown[] }; header: Record<string, unknown> };
+    expect(body.header).toMatchObject({ title: "Open invoices", company: "Company A", reporter: "Ann", reportDate: "2026-03-31", dataAsOf: "2026-03-31T09:33:00+00:00" });
+    expect(body.result).toMatchObject({ status: "ok", totals: { total: 15.5 } });
+    expect(body.result.rows).toBeUndefined();
+    expect(body.result.preview).toHaveLength(2);
+    expect(store.events.map((e) => e.action)).toEqual(["template_create", "builder_run"]);
+    expect(store.events[1]).toMatchObject({
+      orgId: "A", userId: "ann", reportId: "report-builder", rowCount: 2,
+      params: { templateId: template.id, templateName: "Open invoices", schemaVersion: 1, params: {}, status: "ok" },
+    });
+    expect((await getTemplate(deps(), ann, template.id)).body).toMatchObject({ template: { runCount: 1 } });
+  });
+
+  it("logs create, update, delete with the template id and name; preview isn't logged", async () => {
+    const { template } = await make(ann);
+    await preview(deps(), ann, DEF, {});
+    await updateTemplate(deps(), ann, template.id, { description: "For the AR meeting" });
+    await deleteTemplate(deps(), ann, template.id);
+    expect(store.events.map((e) => [e.action, (e.params as { templateId: string }).templateId])).toEqual([
+      ["template_create", template.id], ["template_update", template.id], ["template_delete", template.id],
+    ]);
+    expect(store.events[1].params).toMatchObject({ changed: ["description"] });
+  });
+
+  it("caches a result for 5 minutes per template version, params and data-as-of", async () => {
+    const { template } = await make(ann);
+    await runSaved(deps(), ann, template.id, {});
+    await runSaved(deps(), ann, template.id, {});
+    await exportCsv(deps(), ann, template.id, {});
+    expect(loads).toBe(1);
+    await updateTemplate(deps(), ann, template.id, { name: "v2" }); // new version → recomputed
+    await runSaved(deps(), ann, template.id, {});
+    expect(loads).toBe(2);
+    await runSaved(deps(), ann, template.id, {}); // still cached
+    expect(loads).toBe(2);
+    const later = { ...deps(), now: () => new Date(NOW.getTime() + 5 * 60_000 + 1) };
+    await runSaved(later, ann, template.id, {});
+    expect(loads).toBe(3);
+  });
+
+  it("CSV export: labels, every row, formula-looking text neutralized, logged", async () => {
+    const { template } = await make(ann);
+    const r = await exportCsv(deps(), ann, template.id, {});
+    expect(r.status).toBe(200);
+    expect(r.filename).toBe("Open-invoices-2026-03-31.csv");
+    expect(r.body).toBe('﻿Invoice #,Total\r\n"\'=HYPERLINK(""x"")",10\r\nINV-2,5.5\r\n');
+    expect(store.events.at(-1)).toMatchObject({ action: "builder_export_csv", rowCount: 2 });
+    expect([csvCell("+1"), csvCell("-x"), csvCell("@a"), csvCell(-5), csvCell(["a", "b"]), csvCell(true), csvCell(null)]).toEqual(["'+1", "'-x", "'@a", "-5", "a; b", "Yes", ""]);
+  });
+});

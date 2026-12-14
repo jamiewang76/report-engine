@@ -4,7 +4,7 @@ import {
   AlreadyAssignedError,
   type ActivityFilters, type ActivityRow, type Assignment, type CacheRepo, type CacheTable, type ConnectionsRepo,
   type EventsRepo, type OrgOverview, type OrgsRepo, type OrgUser, type Store, type SyncRun, type SyncRunsRepo,
-  type TemplateRow, type TemplatesRepo,
+  type TemplateRow, type TemplatesRepo, type CacheCondition,
 } from "./types";
 
 /**
@@ -115,11 +115,26 @@ export function createPostgresStore(tx: Executor, opts: PostgresStoreOptions = {
 
   function cache(orgId: string): CacheRepo {
     requireOrg(orgId);
-    return {
-      orgId,
-      /** Keyset-paged by `orderBy` (a unique column), each page its own short transaction. */
-      async selectAll<T>(table: CacheTable, columns: string, orderBy = "id"): Promise<T[]> {
+    /** Keyset-paged by `orderBy` (a unique text column), each page its own short transaction; conditions from $4 on. */
+    async function selectWhere<T>(table: CacheTable, columns: string, where: CacheCondition[], orderBy = "id"): Promise<T[]> {
         const t = cacheTable(table);
+        const extra: unknown[] = [];
+        const conds = where.map((c) => {
+          const col = ident(c.column);
+          const n = () => `$${extra.length + 3}`; // $1 org, $2 limit, $3 cursor, then these (called after push)
+          if (c.kind === "dateFrom" || c.kind === "dateTo") {
+            if (!/^\d{4}-\d{2}-\d{2}$/.test(c.value)) throw new Error("Bad date condition");
+            extra.push(c.value);
+            return `left(${col}::text, 10) ${c.kind === "dateFrom" ? ">=" : "<="} ${n()}`; // session time zone is UTC
+          }
+          if (c.kind === "textIn") {
+            extra.push(c.values.map((v) => String(v).trim().toLocaleLowerCase("en")));
+            return `lower(btrim(${col})) = any(${n()}::text[])`;
+          }
+          extra.push(c.value);
+          return `${col} = ${n()}`;
+        });
+        const whereSql = conds.length ? ` and ${conds.join(" and ")}` : "";
         const cols = columnList(columns);
         const key = ident(orderBy);
         const select = cols.includes(key) ? cols : [...cols, key];
@@ -127,8 +142,8 @@ export function createPostgresStore(tx: Executor, opts: PostgresStoreOptions = {
         let after: unknown = null;
         for (;;) {
           const rows: Record<string, unknown>[] = await tx(orgId, (q) => q(
-            `select ${select.join(", ")} from ${t} where org_id = $1 ${after === null ? "" : `and ${key} > $3`} order by ${key} limit $2`,
-            after === null ? [orgId, pageSize] : [orgId, pageSize, after]));
+            `select ${select.join(", ")} from ${t} where org_id = $1${whereSql} and ($3::text is null or ${key}::text > $3::text) order by ${key} limit $2`,
+            [orgId, pageSize, after === null ? null : String(after), ...extra]));
           if (!rows.length) return out;
           after = rows[rows.length - 1][key];
           for (const r of rows) {
@@ -137,7 +152,11 @@ export function createPostgresStore(tx: Executor, opts: PostgresStoreOptions = {
           }
           if (rows.length < pageSize) return out;
         }
-      },
+    }
+    return {
+      orgId,
+      selectAll: <T,>(table: CacheTable, columns: string, orderBy = "id") => selectWhere<T>(table, columns, [], orderBy),
+      selectWhere,
       async upsert(table, rows) {
         const t = cacheTable(table);
         for (let i = 0; i < rows.length; i += upsertChunk) {

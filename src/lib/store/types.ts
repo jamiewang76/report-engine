@@ -14,11 +14,22 @@ import type { CrmOrg } from "@/lib/crm/orgs";
 
 export type CacheTable = "deals" | "invoices" | "purchase_orders" | "work_orders";
 
+/**
+ * A filter the database applies before rows are returned (Report Builder pushdown). Always a SUPERSET of what the
+ * engine's own filter keeps: the engine re-applies every filter, so pushdown only reduces what is read.
+ */
+export type CacheCondition =
+  | { column: string; kind: "dateFrom" | "dateTo"; value: string } // calendar date of the stored value >= / <= YYYY-MM-DD
+  | { column: string; kind: "textIn"; values: string[] }            // trimmed, case-insensitive equality
+  | { column: string; kind: "bool"; value: boolean };
+
 /** The CRM cache for ONE org. Every query is filtered by that org; upserts force its org_id. */
 export interface CacheRepo {
   readonly orgId: string;
   /** Every row of this org, paged internally, ordered by `orderBy` (a unique column). `columns` is a comma list. */
   selectAll<T = Record<string, unknown>>(table: CacheTable, columns: string, orderBy?: string): Promise<T[]>;
+  /** Like selectAll, with conditions applied in the database (Report Builder; Postgres store only). */
+  selectWhere<T = Record<string, unknown>>(table: CacheTable, columns: string, where: CacheCondition[], orderBy?: string): Promise<T[]>;
   /** Insert-or-update by (org_id, id), chunked internally. org_id is overwritten with this repo's org. */
   upsert(table: CacheTable, rows: Record<string, unknown>[]): Promise<void>;
   /** Delete this org's rows with these ids (chunked). */

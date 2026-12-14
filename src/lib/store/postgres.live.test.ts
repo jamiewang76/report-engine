@@ -86,6 +86,26 @@ describe.skipIf(!URL)("postgres store (live, rolled back)", () => {
     ]);
   });
 
+  it("cache: selectWhere (builder pushdown) — dates by calendar day, case-insensitive text, yes/no, paging, org scoping", async () => {
+    const inv = (id: string, status: string | null, date: string | null) => ({ id, status, invoice_date: date, raw: {} });
+    await s.cache(A).upsert("invoices", [
+      inv("i1", "Sent", "2026-03-01T00:00:00+00:00"), inv("i2", " paid ", "2026-03-31T23:59:59+00:00"), inv("i3", "Sent", "2026-04-01T00:00:00+00:00"),
+      inv("i4", "Draft", "2026-03-15T08:00:00+00:00"), inv("i5", null, null), inv("i6", "SENT", "2026-02-28T23:59:59+00:00"),
+    ]);
+    await s.cache(B).upsert("invoices", [inv("i1", "Sent", "2026-03-10T00:00:00+00:00"), inv("i9", "Sent", "2026-03-10T00:00:00+00:00")]);
+    const ids = (rows: { id: string }[]) => rows.map((r) => r.id);
+    const march = [{ column: "invoice_date", kind: "dateFrom", value: "2026-03-01" }, { column: "invoice_date", kind: "dateTo", value: "2026-03-31" }] as const;
+    expect(ids(await s.cache(A).selectWhere<{ id: string }>("invoices", "id", [...march]))).toEqual(["i1", "i2", "i4"]);
+    expect(ids(await s.cache(A).selectWhere<{ id: string }>("invoices", "id", [...march, { column: "status", kind: "textIn", values: ["SENT", "Paid"] }]))).toEqual(["i1", "i2"]);
+    expect(ids(await s.cache(A).selectWhere<{ id: string }>("invoices", "id", [{ column: "status", kind: "textIn", values: ["sent"] }]))).toEqual(["i1", "i3", "i6"]);
+    expect(ids(await s.cache(B).selectWhere<{ id: string }>("invoices", "id", [...march]))).toEqual(["i1", "i9"]);
+    await s.cache(A).upsert("deals", [{ id: "w1", is_closed: true, raw: {} }, { id: "w2", is_closed: false, raw: {} }]);
+    expect(ids(await s.cache(A).selectWhere<{ id: string }>("deals", "id", [{ column: "is_closed", kind: "bool", value: false }]))).toContain("w2");
+    expect(ids(await s.cache(A).selectWhere<{ id: string }>("deals", "id", [{ column: "is_closed", kind: "bool", value: false }]))).not.toContain("w1");
+    await expect(s.cache(A).selectWhere("invoices", "id", [{ column: "status; drop table x", kind: "bool", value: true }])).rejects.toThrow();
+    await expect(s.cache(A).selectWhere("invoices", "id", [{ column: "invoice_date", kind: "dateFrom", value: "2026-03-01' or '1'='1" }])).rejects.toThrow(/Bad date/);
+  });
+
   it("second wall: with app.org_id = A, even an unfiltered query returns only A; with no org, nothing", async () => {
     await s.cache(A).upsert("invoices", [{ id: "i1", amount: 1, raw: {} }]);
     await s.cache(B).upsert("invoices", [{ id: "i1", amount: 2, raw: {} }]);

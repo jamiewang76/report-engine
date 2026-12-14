@@ -40,6 +40,9 @@ function cache(orgId: string): CacheRepo {
         if (!data || data.length < pageSize) return out;
       }
     },
+    async selectWhere() {
+      throw new Error("Filtered reads (Report Builder) need STORE=postgres");
+    },
     async upsert(table, rows) {
       for (let i = 0; i < rows.length; i += 500) {
         const { error } = await db().from(table).upsert(rows.slice(i, i + 500).map((r) => ({ ...r, org_id: orgId })));

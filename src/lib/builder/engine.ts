@@ -2,7 +2,7 @@ import { isoDate, roundMoney, sumMoney } from "@/lib/reports/format";
 import { sortRows } from "@/lib/reports/grouping";
 import { DATASETS, fieldMap, readField, type CacheRow, type Field, type FieldContext } from "./catalog";
 import { evaluate, parseFormula, type Expr } from "./formula";
-import type { TemplateDefinition, TemplateFilter } from "./template";
+import { resolveFilters, type ActiveFilter, type TemplateDefinition } from "./template";
 
 /**
  * Report Builder query engine (B2). Pure: no network, no database, no clock. The caller loads the org's cache rows
@@ -64,7 +64,7 @@ export type EngineResult =
       groups: EngineGroup[]; // empty when not grouped
       pivot?: { label: string; columns: { key: string; label: string }[]; totals: Record<string, ValueCells> };
       totals: ValueCells; // grand total
-      appliedFilters: { index: number; field: string; op: string; value: unknown }[];
+      appliedFilters: ActiveFilter[];
     };
 
 // ---------- values ----------
@@ -260,15 +260,10 @@ export function runTemplate(input: EngineInput): EngineResult {
   };
 
   // 3. filters (saved, with "Ask when running" values from params)
-  const applied: { index: number; field: string; op: string; value: unknown }[] = [];
-  const active: TemplateFilter[] = [];
-  def.filters.forEach((f, i) => {
-    const value = f.ask && input.params && input.params[String(i)] !== undefined ? input.params[String(i)] : f.value;
-    const needsValue = !["is_empty", "is_not_empty", "is_true", "is_false"].includes(f.op);
-    if (needsValue && value === undefined) return; // asked but not answered: no filter ("All")
-    active.push({ ...f, value });
-    applied.push({ index: i, field: f.field, op: f.op, value });
-  });
+  const resolved = resolveFilters(def, input.fields, input.params);
+  if (!resolved.ok) throw new Error(`Invalid runtime values: ${resolved.errors.join("; ")}`); // callers validate first (400)
+  const applied = resolved.filters;
+  const active = applied;
   const pass = (rec: Rec, list: { field: string; op: string; value?: unknown }[]) =>
     list.every((f) => matches(byId.get(f.field)!.type, f.op, get(rec, f.field), f.value, asOf));
 

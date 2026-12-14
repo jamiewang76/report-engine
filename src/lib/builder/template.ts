@@ -113,6 +113,37 @@ function badValue(type: FieldType, op: string, v: unknown): string | null {
   }
 }
 
+export type ActiveFilter = { index: number; field: string; op: string; value: unknown };
+
+/**
+ * The filters a run applies: saved filters, with "Ask when running" answers from `params` (keyed by filter index).
+ * Runtime answers come from the request, so they are validated like saved values. An asked filter with no answer and
+ * no saved default is skipped ("All").
+ */
+export function resolveFilters(
+  def: TemplateDefinition, fields: Field[], params: Record<string, unknown> = {},
+): { ok: true; filters: ActiveFilter[] } | { ok: false; errors: string[] } {
+  const byId = fieldMap(fields);
+  const out: ActiveFilter[] = [];
+  const errors: string[] = [];
+  for (const k of Object.keys(params)) {
+    const i = Number(k);
+    if (!Number.isInteger(i) || !def.filters[i]?.ask) errors.push(`Runtime value "${k}": there is no "Ask when running" filter ${k}`);
+  }
+  def.filters.forEach((f, i) => {
+    const asked = f.ask && Object.hasOwn(params, String(i)) && params[String(i)] !== null && params[String(i)] !== "";
+    const value = asked ? params[String(i)] : f.value;
+    const noValueOp = ["is_empty", "is_not_empty", "is_true", "is_false"].includes(f.op);
+    if (!noValueOp && value === undefined) return;
+    const field = byId.get(f.field);
+    if (!field) { errors.push(`Filter ${i + 1}: unknown field`); return; }
+    const bad = asked ? badValue(field.type, f.op, value) : null;
+    if (bad) { errors.push(`"${f.label ?? field.label}" ${OP_LABEL[f.op] ?? f.op}: ${bad}`); return; }
+    out.push({ index: i, field: f.field, op: f.op, value: noValueOp ? undefined : value });
+  });
+  return errors.length ? { ok: false, errors } : { ok: true, filters: out };
+}
+
 /**
  * Validate a template definition for one org (its Job custom fields extend the catalog).
  * Returns the parsed definition (with defaults filled in) or a list of messages.

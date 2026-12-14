@@ -81,12 +81,26 @@ export async function visibleReports(store: AccessStore, orgId: string): Promise
  */
 export async function syncTablesForOrg(store: AccessStore, orgId: string, opts: { includeDrafts?: boolean } = {}): Promise<string[]> {
   const reports = [...(await visibleReports(store, orgId)), ...(opts.includeDrafts ? REPORTS.filter((r) => r.status === "draft" && r.build) : [])];
-  return [...new Set(reports.flatMap((r) => r.dataSources.tables))];
+  // Report Builder orgs can report on any dataset, so they sync every optional table.
+  const builder = builderEnabled() ? BUILDER_TABLES : [];
+  return [...new Set([...reports.flatMap((r) => r.dataSources.tables), ...builder])];
 }
 
 /** Sync only orgs that can actually see a report. */
 export async function orgHasActiveReports(store: AccessStore, orgId: string): Promise<boolean> {
   return (await visibleReports(store, orgId)).length > 0;
+}
+
+/**
+ * The Report Builder runs where the store is Appwrite PostgreSQL, for every signed-in customer org (decision
+ * 2026-12-14: no per-org assignment). There, every connected org has something to report on, so it syncs.
+ */
+export const builderEnabled = () => process.env.STORE === "postgres";
+const BUILDER_TABLES = ["purchase_orders", "work_orders"];
+
+/** Orgs the nightly sync and "Refresh now" cover: any org with a live report, or every org where the builder runs. */
+export async function orgSyncs(store: AccessStore, orgId: string): Promise<boolean> {
+  return builderEnabled() || (await orgHasActiveReports(store, orgId));
 }
 
 // ---------- Sign-in bookkeeping ----------

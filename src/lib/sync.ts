@@ -227,7 +227,10 @@ export const OPTIONAL_TABLES = ["purchase_orders", "work_orders"] as const;
  */
 export async function syncOrg(orgId: string, opts: { tables?: Iterable<string>; full?: boolean } = {}) {
   const tables = new Set(opts.tables ?? []);
-  const since = opts.full ? null : await store().syncRuns.lastOkStartedAt(orgId);
+  let since = opts.full ? null : await store().syncRuns.lastOkStartedAt(orgId);
+  // An empty deal cache with an earlier successful run (e.g. sync history copied from Supabase, cache data not) must
+  // fetch every deal, not only those updated since.
+  if (since && !(await store().cache(orgId).selectAll<{ id: string }>("deals", "id")).length) since = null;
   const runId = await store().syncRuns.start(orgId);
   try {
     const crm = await clientForOrg(orgId);
