@@ -13,7 +13,8 @@
     "appwrite:push-env": "tsx --env-file-if-exists=.env.local scripts/push-site-env.ts",
     "db:migrate": "tsx --env-file-if-exists=.env.local scripts/db-migrate.ts",
     "db:app-role": "tsx --env-file-if-exists=.env.local scripts/db-app-role.ts",
-    "db:verify": "tsx --env-file-if-exists=.env.local scripts/db-verify.ts"
+    "db:verify": "tsx --env-file-if-exists=.env.local scripts/db-verify.ts",
+    "test:store": "node --env-file-if-exists=.env.local node_modules/vitest/vitest.mjs run src/lib/store/"
   },
   "dependencies": {
     "@supabase/supabase-js": "^2.45.0",

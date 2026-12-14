@@ -6,7 +6,7 @@ Customer-facing custom reports on MeasureSquare CRM data. See README.md for arch
 
 - **Never use the CRM OData endpoints (`/crmOdata/*`).** They have no tenant isolation yet and could leak data across customers. Use the standard API only, with the customer's own token.
 - CRM tokens and the Supabase service key never reach the browser.
-- Every query filters by the session's `org_id`: all data access goes through `store()` from `src/lib/store/` (customer data only via `store().cache(orgId)` and other org-scoped methods). Only `src/lib/store/supabase.ts` may touch the Supabase client (`src/lib/db.ts`); `src/lib/store/store.test.ts` enforces it.
+- Every query filters by the session's `org_id`: all data access goes through `store()` from `src/lib/store/` (customer data only via `store().cache(orgId)` and other org-scoped methods). Only `src/lib/store/supabase.ts` may touch the Supabase client (`src/lib/db.ts`) and only `src/lib/store/postgres.ts` may import `pg` (`STORE=supabase|postgres`); `src/lib/store/store.test.ts` enforces it.
 - Be gentle on crm11api: sync incrementally, keep concurrency low, cache in Supabase.
 - Never commit `.env*` or `probe-output.json`. Never ask for secrets in chat.
 - Supabase migrations are applied by hand in the SQL editor. Show the SQL before applying, and deploy code that depends on a migration only after it has been applied.

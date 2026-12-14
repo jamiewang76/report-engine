@@ -31,11 +31,18 @@ describe("store boundary", () => {
     expect(offenders.map(rel)).toEqual([]);
   });
 
+  it("only src/lib/store/postgres.ts imports pg", () => {
+    const importers = code.filter((f) => /from ["']pg["']/.test(fs.readFileSync(f, "utf8"))).map(rel);
+    expect(importers).toEqual(["lib/store/postgres.ts"]);
+  });
+
   it("STORE defaults to supabase and rejects unknown values", () => {
     const prev = process.env.STORE;
     try {
       delete process.env.STORE;
       expect(store().kind).toBe("supabase");
+      process.env.STORE = "postgres";
+      expect(store().kind).toBe("postgres"); // lazy: nothing connects until a query runs
       process.env.STORE = "nope";
       expect(() => store()).toThrow(/Unknown STORE/);
     } finally {
