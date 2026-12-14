@@ -1,4 +1,4 @@
-import { invoiceUrl, jobUrl, purchaseOrderUrl } from "@/lib/reports/crmLinks";
+import { bidUrl, changeOrderUrl, invoiceUrl, jobUrl, purchaseOrderUrl, quoteUrl, workOrderUrl } from "@/lib/reports/crmLinks";
 import { formatValue } from "@/lib/reports/format";
 import type { ColumnType } from "@/lib/reports/types";
 import type { RecordLink } from "@/lib/builder/catalog";
@@ -45,14 +45,19 @@ export function show(format: string, v: unknown): { text: string; negative: bool
 }
 export const isNumeric = (format: string) => format === "money" || format === "number" || format === "percent";
 
-/** CRM page for a record. Work orders, bids, quotes and change orders: pending sample URLs (B5 ⏸ Jamie). */
-export function recordUrl(link: string | undefined, id: unknown): string | null {
+/** CRM page for a record; `jobId` is needed by change orders (the CRM page takes ?dealId=). */
+export function recordUrl(link: string | undefined, id: unknown, jobId?: unknown): string | null {
   if (!link || id == null || id === "") return null;
   const s = String(id);
+  const job = jobId == null || jobId === "" ? null : String(jobId);
   switch (link) {
     case "job": return jobUrl(s);
     case "invoice": return invoiceUrl(s);
     case "purchase_order": return purchaseOrderUrl(s);
+    case "work_order": return workOrderUrl(s);
+    case "bid": return bidUrl(s);
+    case "quote": return quoteUrl(s);
+    case "change_order": return changeOrderUrl(s, job);
     default: return null;
   }
 }

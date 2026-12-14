@@ -93,4 +93,30 @@ describe("builder UI", () => {
     expect(html).toContain("Narrow your filters");
     expect(html).not.toContain("<table");
   });
+
+  it("new report: nothing runs until Preview is clicked; Reset is offered", async () => {
+    const html = render(<Builder catalog={await catalog()} initial={null} />);
+    expect(html).toContain("then click <b>Preview</b>");
+    expect(html).toContain(">Preview</button>");
+    expect(html).toContain(">Reset</button>");
+  });
+
+  it("grouped with columns: the columns are part of the grouped table and each group's records carry its keys", () => {
+    const fields = catalogFor("invoices", []);
+    const rows = [
+      { org_id: "A", id: "i1", number: "INV-1", account_name: "Acme", amount: 100, invoice_date: "2026-01-05T00:00:00+00:00" },
+      { org_id: "A", id: "i2", number: "INV-2", account_name: " acme ", amount: 50, invoice_date: "2026-02-05T00:00:00+00:00" },
+      { org_id: "A", id: "i3", number: "INV-3", account_name: null, amount: 20, invoice_date: null },
+    ];
+    const v = validateTemplate({ schemaVersion: 1, dataset: "invoices", columns: [{ ref: "number" }, { ref: "amount" }], groupBy: [{ field: "account_name" }] }, []);
+    if (!v.ok) throw new Error(v.errors.join());
+    const r = runTemplate({ def: v.value, fields, orgId: "A", rows, asOf: "2026-03-31" });
+    if (r.status !== "ok") throw new Error(r.status);
+    const keys = new Map(r.groups.map((g) => [g.label, g.key]));
+    expect(r.rows.map((x) => [x.number, x.__g])).toEqual([["INV-1", [keys.get("Acme")]], ["INV-2", [keys.get("Acme")]], ["INV-3", [keys.get("(blank)")]]]);
+    const html = render(<ResultView result={{ ...r, rows: undefined } as never} />);
+    expect(html).toContain("Open a group to see its records.");
+    expect(html).toMatch(/<th[^>]*>Invoice #<\/th>/);
+    expect(html).not.toContain("matching records</button>");
+  });
 });

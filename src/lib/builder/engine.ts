@@ -402,6 +402,8 @@ export function runTemplate(input: EngineInput): EngineResult {
       out[c.ref] = get(rec, c.ref);
       if (c.link) out[`${c.ref}__id`] = c.ref.startsWith("job.") ? rec.job?.id ?? null : rec.row.id;
     }
+    if (columns.some((c) => c.link)) out.__job = rec.job?.id ?? (rec.row.deal_id as string | null | undefined) ?? null; // some CRM links need the job
+    if (def.groupBy.length) out.__g = def.groupBy.map((g) => keyOf(rec, g.field, g.bucket).key); // the groups this record is in
     return out;
   });
   const rowSort = def.sort.filter((s) => def.columns.some((c) => c.ref === s.ref));

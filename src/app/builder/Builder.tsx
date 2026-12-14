@@ -10,7 +10,8 @@ import {
 
 /**
  * The Report Builder (B4): Dataset → Columns → Filters → Rows → Columns across the top → Values → Calculated → Sort →
- * Chart → Save, with a live preview of the real data (POST /api/builder/preview, debounced). Every rule is enforced
+ * Chart → Save, with a preview of the real data when the user clicks Preview (POST /api/builder/preview), and Reset
+ * (two confirmations) back to the defaults. Every rule is enforced
  * server-side; the UI only offers valid choices and shows the server's plain-English problems.
  */
 
@@ -89,27 +90,44 @@ export default function Builder({ catalog, initial, openStep }: { catalog: Catal
   const update = (patch: Partial<Def>) => { setDef((d) => ({ ...d, ...patch })); setDirty(true); setSaveMsg(null); };
   const takenIds = () => new Set([...ds.fields.map((f) => f.id), ...def.values.map((v) => v.id), ...def.rowFormulas.map((r) => r.id), ...def.summaryFormulas.map((s) => s.id)]);
 
-  // Live preview: debounced, the latest request wins.
+  // Preview on demand (the Preview button); a saved report previews once when opened. The latest request wins.
+  const [shown, setShown] = useState<string | null>(null); // the definition the preview shows (JSON)
   const seq = useRef(0);
-  useEffect(() => {
+  async function runPreview(d: Def = def) {
     const n = ++seq.current;
-    const ctl = new AbortController();
-    const t = setTimeout(async () => {
-      setPreview({ state: "loading" });
-      try {
-        const res = await fetch(p("/api/builder/preview"), {
-          method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ definition: forPreview(def), params: {} }), signal: ctl.signal,
-        });
-        const body = await res.json().catch(() => ({}));
-        if (n !== seq.current) return;
-        if (res.ok) setPreview({ state: "ok", result: body.result, ms: body.ms, dataAsOf: body.header?.dataAsOf ?? null });
-        else setPreview({ state: "error", message: body.error ?? "The preview failed.", errors: body.errors });
-      } catch (e) {
-        if ((e as Error).name !== "AbortError" && n === seq.current) setPreview({ state: "error", message: "The preview failed. Check your connection." });
-      }
-    }, 600);
-    return () => { clearTimeout(t); ctl.abort(); };
-  }, [def]);
+    setShown(JSON.stringify(d));
+    setPreview({ state: "loading" });
+    try {
+      const res = await fetch(p("/api/builder/preview"), {
+        method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ definition: forPreview(d), params: {} }),
+      });
+      const body = await res.json().catch(() => ({}));
+      if (n !== seq.current) return;
+      if (res.ok) setPreview({ state: "ok", result: body.result, ms: body.ms, dataAsOf: body.header?.dataAsOf ?? null });
+      else setPreview({ state: "error", message: body.error ?? "The preview failed.", errors: body.errors });
+    } catch {
+      if (n === seq.current) setPreview({ state: "error", message: "The preview failed. Check your connection." });
+    }
+  }
+  const opened = useRef(false);
+  useEffect(() => {
+    if (initial && !opened.current) { opened.current = true; void runPreview(initial.definition); }
+  }, [initial]); // eslint-disable-line react-hooks/exhaustive-deps
+  const stale = preview.state !== "idle" && shown !== JSON.stringify(def);
+
+  // Reset: back to the defaults, after two confirmations. A saved report only changes when saved.
+  const [confirmReset, setConfirmReset] = useState(false);
+  function reset() {
+    setConfirmReset(false);
+    if (!window.confirm("Reset this report? Every step goes back to its default: columns, filters, groupings, values, formulas, sort and chart." + (meta.id ? " Your saved report doesn't change until you click Save." : ""))) return;
+    setDef(emptyDef(firstDs.id, firstDs.fields));
+    setDirty(!!meta.id);
+    setSaveMsg(null);
+    setStep("dataset");
+    seq.current++;
+    setShown(null);
+    setPreview({ state: "idle" });
+  }
 
   // Warn before leaving with unsaved changes.
   useEffect(() => {
@@ -182,8 +200,18 @@ export default function Builder({ catalog, initial, openStep }: { catalog: Catal
       <div style={{ flex: "0 1 460px", minWidth: 320, display: "grid", gap: 8 }}>
         <div style={{ display: "flex", justifyContent: "space-between", alignItems: "baseline", gap: 8 }}>
           <h1 style={{ fontSize: 20, margin: "0 0 4px" }}>{meta.name || "New report"}</h1>
-          {meta.id && !dirty && <a href={p(`/my-reports/${meta.id}`)} style={btn("link")}>Open report →</a>}
+          <span style={{ display: "flex", gap: 12, alignItems: "baseline" }}>
+            {meta.id && !dirty && <a href={p(`/my-reports/${meta.id}`)} style={btn("link")}>Open report →</a>}
+            <button type="button" style={{ ...btn("link"), color: "#b42318" }} onClick={() => setConfirmReset(true)}>Reset</button>
+          </span>
         </div>
+        {confirmReset && (
+          <div style={{ ...noteBox, display: "flex", gap: 8, alignItems: "center", flexWrap: "wrap" }}>
+            <span style={{ flex: 1 }}>Clear every step back to the default?</span>
+            <button type="button" style={btn("danger")} onClick={reset}>Yes, reset</button>
+            <button type="button" style={btn()} onClick={() => setConfirmReset(false)}>Cancel</button>
+          </div>
+        )}
         {!meta.canEdit && <div style={noteBox}>A colleague created this report. You can change it here and save your own copy.</div>}
         {STEPS.map((s, i) => (
           <section key={s} style={{ ...card, padding: 0 }}>
@@ -201,17 +229,26 @@ export default function Builder({ catalog, initial, openStep }: { catalog: Catal
       <div style={{ flex: "1 1 520px", minWidth: 0, display: "grid", gap: 10 }}>
         <div style={{ display: "flex", justifyContent: "space-between", alignItems: "baseline", gap: 8 }}>
           <div style={{ fontWeight: 600 }}>Preview <span style={{ ...muted, fontWeight: 400 }}>on your latest data</span></div>
-          <span style={muted}>
-            {preview.state === "loading" ? "Updating…" : preview.state === "ok" ? `${preview.ms} ms` : ""}
+          <span style={{ display: "flex", gap: 10, alignItems: "center" }}>
+            <span style={muted}>{preview.state === "loading" ? "Building…" : preview.state === "ok" && !stale ? `${preview.ms} ms` : ""}</span>
+            <button type="button" disabled={preview.state === "loading"} style={btn("primary", preview.state === "loading")} onClick={() => runPreview()}>
+              {preview.state === "idle" ? "Preview" : "Update preview"}
+            </button>
           </span>
         </div>
+        {preview.state === "idle" && (
+          <div style={{ ...card, ...muted, textAlign: "center", padding: 32 }}>Choose what to report on, columns, filters and groupings, then click <b>Preview</b> to see the report.</div>
+        )}
+        {stale && preview.state !== "loading" && (
+          <div style={noteBox}>You&apos;ve made changes since this preview. Click <b>Update preview</b> to see them.</div>
+        )}
         {preview.state === "error" && (
           <div style={errorBox}>
             <div style={{ fontWeight: 600 }}>{preview.message}</div>
             {preview.errors && <ul style={{ margin: "6px 0 0", paddingLeft: 18 }}>{preview.errors.map((e, i) => <li key={i}>{e}</li>)}</ul>}
           </div>
         )}
-        {preview.state === "ok" && <div style={{ opacity: 1 }}><ResultView result={preview.result} /></div>}
+        {preview.state === "ok" && <div style={{ opacity: stale ? 0.55 : 1 }}><ResultView result={preview.result} /></div>}
         {preview.state === "ok" && def.filters.some((f) => f.ask && f.value === undefined) && (
           <div style={muted}>Filters that ask when running show all records here until a value is chosen.</div>
         )}
