@@ -4,7 +4,7 @@ import { getCatalog } from "@/lib/builder/service";
 import type { Store } from "@/lib/store/types";
 import type { ReactElement } from "react";
 import { validateTemplate } from "@/lib/builder/template";
-import Builder, { forPreview, STEPS, type Def } from "./Builder";
+import Builder, { forPreview, sortKind, STEPS, type Def } from "./Builder";
 import ResultView from "./ResultView";
 import type { Catalog } from "./ui";
 import { runTemplate } from "@/lib/builder/engine";
@@ -118,5 +118,22 @@ describe("builder UI", () => {
     expect(html).toContain("Open a group to see its records.");
     expect(html).toMatch(/<th[^>]*>Invoice #<\/th>/);
     expect(html).not.toContain("matching records</button>");
+  });
+
+  it("sort directions are worded by type: dates oldest/newest, numbers low/high, text A–Z", async () => {
+    const cat = await catalog();
+    const f = cat.datasets.find((d) => d.id === "invoices")!.fields;
+    expect(sortKind("invoice_date", DEF, f)).toBe("date");
+    expect(sortKind("job.won_date", DEF, f)).toBe("date");
+    expect(sortKind("amount", DEF, f)).toBe("number");
+    expect(sortKind("account_name", DEF, f)).toBe("text");
+    expect(sortKind("total", DEF, f)).toBe("number"); // a value
+    expect(sortKind("latest", { ...DEF, values: [{ id: "latest", agg: "max", field: "invoice_date" }] }, f)).toBe("date");
+    expect(sortKind("paid_pct", DEF, f)).toBe("number"); // a summary formula
+    const html = render(<Builder catalog={cat} initial={{ id: "t", name: "x", description: "", visibility: "org", canEdit: true,
+      definition: { ...DEF, sort: [{ ref: "invoice_date", dir: "asc" }], columns: [...DEF.columns, { ref: "invoice_date" }], topN: undefined } }} openStep="sort" />);
+    expect(html).toContain("Oldest to newest");
+    expect(html).toContain("Newest to oldest");
+    expect(html).not.toContain("Z–A");
   });
 });

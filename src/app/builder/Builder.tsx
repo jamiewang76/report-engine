@@ -175,7 +175,7 @@ export default function Builder({ catalog, initial, openStep }: { catalog: Catal
     pivot: def.pivot ? label(def.pivot.field) + (def.pivot.bucket ? ` by ${def.pivot.bucket}` : "") : "None",
     values: def.values.length ? def.values.map((v) => v.label ?? v.id).join(", ") : "None",
     calculated: def.rowFormulas.length + def.summaryFormulas.length ? count(def.rowFormulas.length + def.summaryFormulas.length, "formula") : "None",
-    sort: def.sort.length ? def.sort.map((s) => `${label(s.ref)} ${s.dir === "asc" ? "↑" : "↓"}`).join(", ") + (def.topN ? `, top ${def.topN}` : "") : "Default",
+    sort: def.sort.length ? def.sort.map((s) => `${label(s.ref)}, ${DIR_LABEL[sortKind(s.ref, def, ds.fields)][s.dir].toLowerCase()}`).join("; ") + (def.topN ? `, top ${def.topN}` : "") : "Default",
     chart: def.chart ? `${def.chart.type === "bar" ? "Bar" : "Line"} chart` : "None",
     save: meta.id ? (dirty ? "Unsaved changes" : "Saved") : "Not saved yet",
   };
@@ -189,7 +189,7 @@ export default function Builder({ catalog, initial, openStep }: { catalog: Catal
       case "pivot": return <PivotStep def={def} fields={ds.fields} update={update} />;
       case "values": return <ValuesStep def={def} fields={ds.fields} update={update} takenIds={takenIds} />;
       case "calculated": return <CalculatedStep def={def} fields={ds.fields} update={update} takenIds={takenIds} />;
-      case "sort": return <SortStep def={def} label={label} update={update} />;
+      case "sort": return <SortStep def={def} fields={ds.fields} label={label} update={update} />;
       case "chart": return <ChartStep def={def} update={update} />;
       case "save": return <SaveStep meta={meta} setMeta={(m) => { setMeta(m); setDirty(true); }} saving={saving} msg={saveMsg} save={save} />;
     }
@@ -474,7 +474,7 @@ function PivotStep({ def, fields, update }: { def: Def; fields: CatalogField[]; 
   const groupFields = new Set(def.groupBy.map((g) => g.field));
   return (
     <>
-      <div style={muted}>Spread the values across columns, e.g. one column per month. Dates: months, quarters or years.</div>
+      <div style={muted}>Turns a field into columns, like a spreadsheet pivot table. Example: group rows by Customer, choose Invoice date by month here, and add Sum of Total: you get one row per customer and one column per month (Jan, Feb, Mar…), each showing that customer's total for that month, plus a Total column. Dates: months, quarters or years.</div>
       <div style={{ display: "flex", gap: 6 }}>
         <FieldSelect fields={fields} value={def.pivot?.field} allowNone="None" filter={(f) => f.pivotable && !groupFields.has(f.id)}
           onChange={(id) => update({ pivot: id ? { field: id, bucket: byId.get(id)?.type === "date" ? "month" : undefined } : undefined })} />
@@ -584,24 +584,46 @@ function CalculatedStep({ def, fields, update, takenIds }: { def: Def; fields: C
 
 // ----- sort, chart, save -----
 
-function SortStep({ def, label, update }: { def: Def; label: (id: string) => string; update: (p: Partial<Def>) => void }) {
+type SortKind = "date" | "number" | "text" | "boolean";
+const DIR_LABEL: Record<SortKind, { asc: string; desc: string }> = {
+  date: { asc: "Oldest to newest", desc: "Newest to oldest" },
+  number: { asc: "Low to high", desc: "High to low" },
+  text: { asc: "A to Z", desc: "Z to A" },
+  boolean: { asc: "No first", desc: "Yes first" },
+};
+/** Dates and text start oldest-first / A–Z; numbers start high to low (biggest first). */
+const DEFAULT_DIR: Record<SortKind, "asc" | "desc"> = { date: "asc", text: "asc", number: "desc", boolean: "desc" };
+
+/** What kind of thing a sort reference is: a field, a calculated column, a value or a summary formula. */
+export function sortKind(ref: string, def: Def, fields: CatalogField[]): SortKind {
+  const ofType = (t: string | undefined): SortKind =>
+    t === "date" ? "date" : t === "boolean" ? "boolean" : t === "text" || t === "tags" ? "text" : "number";
+  const f = fields.find((x) => x.id === ref);
+  if (f) return ofType(f.type);
+  const v = def.values.find((x) => x.id === ref);
+  if (v) return (v.agg === "min" || v.agg === "max") && v.field ? ofType(fields.find((x) => x.id === v.field)?.type) : "number";
+  return "number"; // calculated columns and summary formulas
+}
+
+function SortStep({ def, fields, label, update }: { def: Def; fields: CatalogField[]; label: (id: string) => string; update: (p: Partial<Def>) => void }) {
   const options = [...new Set([...def.groupBy.map((g) => g.field), ...def.values.map((v) => v.id), ...def.summaryFormulas.map((s) => s.id), ...def.columns.map((c) => c.ref)])];
+  const kind = (ref: string) => sortKind(ref, def, fields);
   return (
     <>
       <div style={muted}>{def.groupBy.length ? "Groups sort by their name unless you choose a value, e.g. Open % high to low." : "Records sort by these columns."}</div>
       {def.sort.map((s, i) => (
         <Row key={i} onRemove={() => update({ sort: without(def.sort, i), ...(def.sort.length === 1 ? { topN: undefined } : {}) })}>
           <div style={{ display: "flex", gap: 6 }}>
-            <select aria-label="Sort by" style={{ ...input, flex: 1 }} value={s.ref} onChange={(e) => update({ sort: replace(def.sort, i, { ...s, ref: e.target.value }) })}>
+            <select aria-label="Sort by" style={{ ...input, flex: 1 }} value={s.ref} onChange={(e) => update({ sort: replace(def.sort, i, { ref: e.target.value, dir: DEFAULT_DIR[kind(e.target.value)] }) })}>
               {options.map((o) => <option key={o} value={o}>{label(o)}</option>)}
             </select>
             <select aria-label="Direction" style={input} value={s.dir} onChange={(e) => update({ sort: replace(def.sort, i, { ...s, dir: e.target.value as "asc" | "desc" }) })}>
-              <option value="asc">Low to high / A–Z</option><option value="desc">High to low / Z–A</option>
+              <option value="asc">{DIR_LABEL[kind(s.ref)].asc}</option><option value="desc">{DIR_LABEL[kind(s.ref)].desc}</option>
             </select>
           </div>
         </Row>
       ))}
-      <Add disabled={def.sort.length >= LIMITS.sort || !options.length} onClick={() => update({ sort: [...def.sort, { ref: options[0], dir: "desc" }] })}>Add a sort</Add>
+      <Add disabled={def.sort.length >= LIMITS.sort || !options.length} onClick={() => update({ sort: [...def.sort, { ref: options[0], dir: DEFAULT_DIR[kind(options[0])] }] })}>Add a sort</Add>
       {def.sort.length > 0 && (
         <label style={{ ...muted, display: "flex", gap: 6, alignItems: "center" }}>
           Show only the top
