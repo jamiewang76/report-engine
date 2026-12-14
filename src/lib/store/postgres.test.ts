@@ -35,6 +35,14 @@ describe("postgres store without a database", () => {
     expect(calls[0].params).toEqual(["d1", "org-1", '{"a":1}']);
   });
 
+  it("template updates bind every changed column as a parameter, creator + org + not deleted", async () => {
+    calls.length = 0;
+    await s.templates.update("org-1", "ann", "00000000-0000-4000-8000-000000000001", { name: "N", definition: { a: 1 } });
+    expect(calls[0].sql).toMatch(/set name = \$4, definition = \$5, updated_at = now\(\)\s+where org_id = \$1 and created_by = \$2 and id = \$3 and deleted_at is null/);
+    expect(calls[0].params).toEqual(["org-1", "ann", "00000000-0000-4000-8000-000000000001", "N", '{"a":1}']);
+    expect(await s.templates.update("org-1", "ann", "not-a-uuid", { name: "N" })).toBeNull();
+  });
+
   it("rejects anything that isn't a plain column or a cache table", async () => {
     await expect(s.cache("org-1").selectAll("invoices", "id; drop table deals")).rejects.toThrow(/Bad column name/);
     await expect(s.cache("org-1").selectAll("invoices", "id", "id desc")).rejects.toThrow(/Bad column name/);
