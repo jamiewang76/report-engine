@@ -71,11 +71,12 @@ export type EngineResult =
 
 const num = (v: unknown) => (v == null || v === "" || !Number.isFinite(Number(v)) ? null : Number(v));
 
-/** Normalize a raw field value to its type: dates → "YYYY-MM-DD", numbers → number, tags → string[]. */
+/** Normalize a raw field value to its type: dates → "YYYY-MM-DD", numbers → number, percents → fraction, tags → string[]. */
 function normalize(f: Field, v: unknown): unknown {
   switch (f.type) {
     case "date": return isoDate(v);
-    case "number": case "percent": return num(v);
+    case "number": return num(v);
+    case "percent": { const n = num(v); return n == null || !f.percentOf100 ? n : n / 100; } // fractions: 0.25 = 25%
     case "money": return num(v) == null ? null : roundMoney(v);
     case "boolean": return v === true || v === false ? v : null;
     case "tags": return Array.isArray(v) ? v.map(String) : [];

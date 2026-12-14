@@ -1,12 +1,12 @@
 import { p } from "@/lib/basePath";
 import type { Session } from "@/lib/auth/session";
 import { listUserOrgs } from "@/lib/orgs";
-import { isSuperAdmin } from "@/lib/access";
+import { builderEnabled, isSuperAdmin } from "@/lib/access";
 import { store } from "@/lib/store";
 import UserMenu from "./UserMenu";
 
 /** Shared top bar: title, Admin link (live check; /admin re-checks server-side on every request), user/org menu. */
-export default async function AppHeader({ session: s, active }: { session: Session; active?: "reports" | "admin" }) {
+export default async function AppHeader({ session: s, active }: { session: Session; active?: "reports" | "builder" | "admin" }) {
   const [orgs, admin] = await Promise.all([listUserOrgs(s.userId, s.homeOrgId!), isSuperAdmin(store(), s)]);
   const current = orgs.find((o) => o.id === s.orgId) ?? { id: s.orgId, name: s.orgName ?? "Current organization" };
   if (!orgs.some((o) => o.id === current.id)) orgs.unshift(current);
@@ -17,12 +17,9 @@ export default async function AppHeader({ session: s, active }: { session: Sessi
       <div style={{ maxWidth: 1100, margin: "0 auto", padding: "10px 24px", display: "flex", alignItems: "center", justifyContent: "space-between", gap: 16 }}>
         <div style={{ display: "flex", alignItems: "center", gap: 20 }}>
           <a href={p("/")} style={{ fontSize: 18, fontWeight: 700, color: "#1a1a1a", textDecoration: "none" }}>Report Engine</a>
-          {admin && (
-            <>
-              <a href={p("/")} style={link(active !== "admin")}>Reports</a>
-              <a href={p("/admin")} style={link(active === "admin")}>Admin</a>
-            </>
-          )}
+          {(admin || builderEnabled()) && <a href={p("/")} style={link(active !== "admin" && active !== "builder")}>Reports</a>}
+          {builderEnabled() && <a href={p("/builder")} style={link(active === "builder")}>Build a report</a>}
+          {admin && <a href={p("/admin")} style={link(active === "admin")}>Admin</a>}
         </div>
         <UserMenu name={s.name} email={s.email} currentOrg={current} orgs={orgs} />
       </div>

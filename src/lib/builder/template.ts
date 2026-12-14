@@ -23,11 +23,11 @@ export const DATE_PRESETS = [
 export const GROUP_BUCKETS = ["day", "week", "month", "quarter", "year"] as const;
 export const PIVOT_BUCKETS = ["month", "quarter", "year"] as const;
 
-const OPS_BY_TYPE: Record<FieldType, readonly string[]> = {
+export const OPS_BY_TYPE: Record<FieldType, readonly string[]> = {
   text: TEXT_OPS, number: NUMBER_OPS, money: NUMBER_OPS, percent: NUMBER_OPS, date: DATE_OPS, boolean: BOOLEAN_OPS, tags: TAG_OPS,
 };
 const ALL_OPS = [...new Set([...TEXT_OPS, ...NUMBER_OPS, ...DATE_OPS, ...BOOLEAN_OPS, ...TAG_OPS])] as [string, ...string[]];
-const OP_LABEL: Record<string, string> = {
+export const OP_LABEL: Record<string, string> = {
   is: "is", is_not: "is not", any_of: "is any of", contains: "contains", is_empty: "is empty", is_not_empty: "is not empty",
   eq: "=", ne: "≠", gt: ">", gte: "≥", lt: "<", lte: "≤", between: "between", on: "on", before: "before", after: "after",
   preset: "relative date", is_true: "is yes", is_false: "is no", has_any: "has any of", has_all: "has all of",

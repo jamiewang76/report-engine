@@ -1,0 +1,643 @@
+"use client";
+import { useEffect, useMemo, useRef, useState } from "react";
+import { p } from "@/lib/basePath";
+import { DATE_PRESETS, GROUP_BUCKETS, LIMITS, OP_LABEL, OPS_BY_TYPE, PIVOT_BUCKETS } from "@/lib/builder/template";
+import ResultView, { type SlimResult } from "./ResultView";
+import {
+  AGG_LABEL, BUCKET_LABEL, btn, card, errorBox, FORMAT_LABEL, input, muted, noteBox, PRESET_LABEL,
+  type Catalog, type CatalogDataset, type CatalogField,
+} from "./ui";
+
+/**
+ * The Report Builder (B4): Dataset → Columns → Filters → Rows → Columns across the top → Values → Calculated → Sort →
+ * Chart → Save, with a live preview of the real data (POST /api/builder/preview, debounced). Every rule is enforced
+ * server-side; the UI only offers valid choices and shows the server's plain-English problems.
+ */
+
+type Filter = { field: string; op: string; value?: unknown; ask?: boolean; label?: string };
+type Value = { id: string; agg: string; field?: string; where?: Filter[]; label?: string; format?: string };
+type Formula = { id: string; label: string; expr: string; format: string };
+export type Def = {
+  schemaVersion: 1; dataset: string;
+  columns: { ref: string; label?: string }[];
+  filters: Filter[];
+  groupBy: { field: string; bucket?: string }[];
+  pivot?: { field: string; bucket?: string };
+  values: Value[];
+  rowFormulas: Formula[];
+  summaryFormulas: Formula[];
+  sort: { ref: string; dir: "asc" | "desc" }[];
+  topN?: number;
+  chart?: { type: "bar" | "line"; values: string[] };
+};
+export type Initial = { id: string; name: string; description: string; visibility: "org" | "private"; definition: Def; canEdit: boolean } | null;
+type Preview = { state: "idle" | "loading" } | { state: "ok"; result: SlimResult; ms: number; dataAsOf: string | null } | { state: "error"; message: string; errors?: string[] };
+
+export const STEPS = ["dataset", "columns", "filters", "rows", "pivot", "values", "calculated", "sort", "chart", "save"] as const;
+export type Step = (typeof STEPS)[number];
+const STEP_TITLE: Record<Step, string> = {
+  dataset: "What to report on", columns: "Columns", filters: "Filters", rows: "Group rows by", pivot: "Columns across the top",
+  values: "Values (totals)", calculated: "Calculated", sort: "Sort and limit", chart: "Chart", save: "Save",
+};
+
+const emptyDef = (dataset: string, fields: CatalogField[]): Def => ({
+  schemaVersion: 1, dataset,
+  columns: fields.filter((f) => !f.id.startsWith("job.")).slice(0, 4).map((f) => ({ ref: f.id })),
+  filters: [], groupBy: [], values: [], rowFormulas: [], summaryFormulas: [], sort: [],
+});
+
+const NO_VALUE_OPS = new Set(["is_empty", "is_not_empty", "is_true", "is_false"]);
+const complete = (f: Filter, askable: boolean) => !!f.field && !!f.op && (NO_VALUE_OPS.has(f.op) || f.value !== undefined || (askable && !!f.ask));
+
+/** For the live preview only: leave out rows still being filled in, so the preview keeps working while editing. */
+export function forPreview(d: Def): Def {
+  const values = d.values
+    .filter((v) => v.agg === "count" || !!v.field)
+    .map((v) => ({ ...v, where: v.where?.filter((w) => complete(w, false)) }))
+    .map((v) => (v.where?.length ? v : { ...v, where: undefined }));
+  return {
+    ...d,
+    filters: d.filters.filter((f) => complete(f, true)),
+    groupBy: d.groupBy.filter((g) => !!g.field),
+    values,
+    rowFormulas: d.rowFormulas.filter((r) => r.expr.trim()),
+    summaryFormulas: values.length ? d.summaryFormulas.filter((r) => r.expr.trim()) : [],
+  };
+}
+
+/** A stable id for a value/formula from its label: lowercase, unique, never a field id (summary formulas refer to it). */
+function makeId(label: string, taken: Set<string>): string {
+  const base = (label.toLowerCase().replace(/[^a-z0-9]+/g, "_").replace(/^_+|_+$/g, "").replace(/^(\d)/, "v_$1") || "value").slice(0, 32);
+  let id = /^[a-z]/.test(base) ? base : `v_${base}`;
+  for (let i = 2; taken.has(id); i++) id = `${base}_${i}`;
+  return id;
+}
+
+export default function Builder({ catalog, initial, openStep }: { catalog: Catalog; initial: Initial; openStep?: Step }) {
+  const firstDs = catalog.datasets.find((d) => d.available)!;
+  const [def, setDef] = useState<Def>(() => initial?.definition ?? emptyDef(firstDs.id, firstDs.fields));
+  const [step, setStep] = useState<Step | null>(openStep ?? (initial ? null : "dataset"));
+  const [meta, setMeta] = useState({ id: initial?.id ?? null, name: initial?.name ?? "", description: initial?.description ?? "", visibility: initial?.visibility ?? "org", canEdit: initial?.canEdit ?? true });
+  const [saving, setSaving] = useState(false);
+  const [saveMsg, setSaveMsg] = useState<{ ok: boolean; text: string; errors?: string[] } | null>(null);
+  const [dirty, setDirty] = useState(false);
+  const [preview, setPreview] = useState<Preview>({ state: "idle" });
+
+  const ds: CatalogDataset = catalog.datasets.find((d) => d.id === def.dataset) ?? firstDs;
+  const byId = useMemo(() => new Map(ds.fields.map((f) => [f.id, f])), [ds]);
+  const label = (id: string) => byId.get(id)?.label ?? def.rowFormulas.find((r) => r.id === id)?.label ?? def.values.find((v) => v.id === id)?.label ?? def.summaryFormulas.find((s) => s.id === id)?.label ?? id;
+  const update = (patch: Partial<Def>) => { setDef((d) => ({ ...d, ...patch })); setDirty(true); setSaveMsg(null); };
+  const takenIds = () => new Set([...ds.fields.map((f) => f.id), ...def.values.map((v) => v.id), ...def.rowFormulas.map((r) => r.id), ...def.summaryFormulas.map((s) => s.id)]);
+
+  // Live preview: debounced, the latest request wins.
+  const seq = useRef(0);
+  useEffect(() => {
+    const n = ++seq.current;
+    const ctl = new AbortController();
+    const t = setTimeout(async () => {
+      setPreview({ state: "loading" });
+      try {
+        const res = await fetch(p("/api/builder/preview"), {
+          method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ definition: forPreview(def), params: {} }), signal: ctl.signal,
+        });
+        const body = await res.json().catch(() => ({}));
+        if (n !== seq.current) return;
+        if (res.ok) setPreview({ state: "ok", result: body.result, ms: body.ms, dataAsOf: body.header?.dataAsOf ?? null });
+        else setPreview({ state: "error", message: body.error ?? "The preview failed.", errors: body.errors });
+      } catch (e) {
+        if ((e as Error).name !== "AbortError" && n === seq.current) setPreview({ state: "error", message: "The preview failed. Check your connection." });
+      }
+    }, 600);
+    return () => { clearTimeout(t); ctl.abort(); };
+  }, [def]);
+
+  // Warn before leaving with unsaved changes.
+  useEffect(() => {
+    const h = (e: BeforeUnloadEvent) => { if (dirty) e.preventDefault(); };
+    window.addEventListener("beforeunload", h);
+    return () => window.removeEventListener("beforeunload", h);
+  }, [dirty]);
+
+  function chooseDataset(id: string) {
+    if (id === def.dataset) return;
+    const hasWork = def.filters.length || def.groupBy.length || def.values.length || def.rowFormulas.length || def.summaryFormulas.length;
+    if (hasWork && !window.confirm("Switching what you report on clears this report's columns, filters, groupings and values. Continue?")) return;
+    const next = catalog.datasets.find((d) => d.id === id)!;
+    setDef(emptyDef(id, next.fields));
+    setDirty(true);
+    setStep("columns");
+  }
+
+  async function save(asNew: boolean) {
+    setSaving(true); setSaveMsg(null);
+    try {
+      const payload = { name: meta.name, description: meta.description, visibility: meta.visibility, definition: def };
+      const res = meta.id && !asNew
+        ? await fetch(p(`/api/builder/templates/${meta.id}`), { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify(payload) })
+        : await fetch(p("/api/builder/templates"), { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(payload) });
+      const body = await res.json().catch(() => ({}));
+      if (!res.ok) { setSaveMsg({ ok: false, text: body.error ?? "Couldn't save.", errors: body.errors }); return; }
+      const t = body.template;
+      setMeta({ id: t.id, name: t.name, description: t.description, visibility: t.visibility, canEdit: t.canEdit });
+      setDirty(false);
+      setSaveMsg({ ok: true, text: asNew || !meta.id ? "Saved as a new report." : "Saved." });
+      window.history.replaceState(null, "", p(`/builder/${t.id}`));
+    } catch {
+      setSaveMsg({ ok: false, text: "Couldn't save. Check your connection and try again." });
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  const summary: Record<Step, string> = {
+    dataset: ds.label,
+    columns: count(def.columns.length, "column"),
+    filters: def.filters.length ? count(def.filters.length, "filter") + (def.filters.some((f) => f.ask) ? " (asks when running)" : "") : "All records",
+    rows: def.groupBy.length ? def.groupBy.map((g) => label(g.field) + (g.bucket ? ` by ${g.bucket}` : "")).join(" → ") : "None",
+    pivot: def.pivot ? label(def.pivot.field) + (def.pivot.bucket ? ` by ${def.pivot.bucket}` : "") : "None",
+    values: def.values.length ? def.values.map((v) => v.label ?? v.id).join(", ") : "None",
+    calculated: def.rowFormulas.length + def.summaryFormulas.length ? count(def.rowFormulas.length + def.summaryFormulas.length, "formula") : "None",
+    sort: def.sort.length ? def.sort.map((s) => `${label(s.ref)} ${s.dir === "asc" ? "↑" : "↓"}`).join(", ") + (def.topN ? `, top ${def.topN}` : "") : "Default",
+    chart: def.chart ? `${def.chart.type === "bar" ? "Bar" : "Line"} chart` : "None",
+    save: meta.id ? (dirty ? "Unsaved changes" : "Saved") : "Not saved yet",
+  };
+
+  const editor = (s: Step) => {
+    switch (s) {
+      case "dataset": return <DatasetStep catalog={catalog} value={def.dataset} onChange={chooseDataset} />;
+      case "columns": return <ColumnsStep def={def} fields={ds.fields} label={label} update={update} />;
+      case "filters": return <FiltersStep def={def} fields={ds.fields} update={update} />;
+      case "rows": return <RowsStep def={def} fields={ds.fields} update={update} />;
+      case "pivot": return <PivotStep def={def} fields={ds.fields} update={update} />;
+      case "values": return <ValuesStep def={def} fields={ds.fields} update={update} takenIds={takenIds} />;
+      case "calculated": return <CalculatedStep def={def} fields={ds.fields} update={update} takenIds={takenIds} />;
+      case "sort": return <SortStep def={def} label={label} update={update} />;
+      case "chart": return <ChartStep def={def} update={update} />;
+      case "save": return <SaveStep meta={meta} setMeta={(m) => { setMeta(m); setDirty(true); }} saving={saving} msg={saveMsg} save={save} />;
+    }
+  };
+
+  return (
+    <div style={{ display: "flex", gap: 20, alignItems: "flex-start", flexWrap: "wrap" }}>
+      <div style={{ flex: "0 1 460px", minWidth: 320, display: "grid", gap: 8 }}>
+        <div style={{ display: "flex", justifyContent: "space-between", alignItems: "baseline", gap: 8 }}>
+          <h1 style={{ fontSize: 20, margin: "0 0 4px" }}>{meta.name || "New report"}</h1>
+          {meta.id && !dirty && <a href={p(`/my-reports/${meta.id}`)} style={btn("link")}>Open report →</a>}
+        </div>
+        {!meta.canEdit && <div style={noteBox}>A colleague created this report. You can change it here and save your own copy.</div>}
+        {STEPS.map((s, i) => (
+          <section key={s} style={{ ...card, padding: 0 }}>
+            <button type="button" onClick={() => setStep(step === s ? null : s)} aria-expanded={step === s}
+              style={{ width: "100%", display: "flex", gap: 10, alignItems: "center", padding: "10px 14px", border: "none", background: "none", cursor: "pointer", textAlign: "left", font: "inherit" }}>
+              <span style={{ width: 22, height: 22, borderRadius: 999, background: step === s ? "#1f4fd1" : "#eef2ff", color: step === s ? "#fff" : "#1f4fd1", fontSize: 12, display: "inline-flex", alignItems: "center", justifyContent: "center", flex: "none" }}>{i + 1}</span>
+              <span style={{ fontWeight: 600, fontSize: 14 }}>{STEP_TITLE[s]}</span>
+              <span style={{ ...muted, marginLeft: "auto", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap", maxWidth: 220 }}>{summary[s]}</span>
+            </button>
+            {step === s && <div style={{ padding: "0 14px 14px", display: "grid", gap: 10 }}>{editor(s)}</div>}
+          </section>
+        ))}
+      </div>
+
+      <div style={{ flex: "1 1 520px", minWidth: 0, display: "grid", gap: 10 }}>
+        <div style={{ display: "flex", justifyContent: "space-between", alignItems: "baseline", gap: 8 }}>
+          <div style={{ fontWeight: 600 }}>Preview <span style={{ ...muted, fontWeight: 400 }}>on your latest data</span></div>
+          <span style={muted}>
+            {preview.state === "loading" ? "Updating…" : preview.state === "ok" ? `${preview.ms} ms` : ""}
+          </span>
+        </div>
+        {preview.state === "error" && (
+          <div style={errorBox}>
+            <div style={{ fontWeight: 600 }}>{preview.message}</div>
+            {preview.errors && <ul style={{ margin: "6px 0 0", paddingLeft: 18 }}>{preview.errors.map((e, i) => <li key={i}>{e}</li>)}</ul>}
+          </div>
+        )}
+        {preview.state === "ok" && <div style={{ opacity: 1 }}><ResultView result={preview.result} /></div>}
+        {preview.state === "ok" && def.filters.some((f) => f.ask && f.value === undefined) && (
+          <div style={muted}>Filters that ask when running show all records here until a value is chosen.</div>
+        )}
+      </div>
+    </div>
+  );
+}
+
+const count = (n: number, noun: string) => `${n} ${noun}${n === 1 ? "" : "s"}`;
+
+// ---------- pieces ----------
+
+function FieldSelect({ fields, value, onChange, filter, placeholder = "Choose a field…", allowNone }: {
+  fields: CatalogField[]; value: string | undefined; onChange: (id: string) => void; filter?: (f: CatalogField) => boolean; placeholder?: string; allowNone?: string;
+}) {
+  const list = fields.filter((f) => !filter || filter(f));
+  const own = list.filter((f) => !f.id.startsWith("job."));
+  const job = list.filter((f) => f.id.startsWith("job."));
+  return (
+    <select value={value ?? ""} onChange={(e) => onChange(e.target.value)} style={{ ...input, flex: 1 }}>
+      <option value="">{allowNone ?? placeholder}</option>
+      <optgroup label="Fields">{own.map((f) => <option key={f.id} value={f.id}>{f.label}</option>)}</optgroup>
+      {job.length > 0 && <optgroup label="From the job">{job.map((f) => <option key={f.id} value={f.id}>{f.label}</option>)}</optgroup>}
+    </select>
+  );
+}
+
+function Row({ children, onRemove, onUp, onDown }: { children: React.ReactNode; onRemove?: () => void; onUp?: () => void; onDown?: () => void }) {
+  const icon: React.CSSProperties = { border: "1px solid #e4e7ec", background: "#fff", borderRadius: 6, cursor: "pointer", fontSize: 12, padding: "2px 6px", color: "#475467" };
+  return (
+    <div style={{ display: "flex", gap: 6, alignItems: "flex-start", border: "1px solid #f2f4f7", borderRadius: 8, padding: 8, background: "#fcfcfd" }}>
+      <div style={{ flex: 1, display: "grid", gap: 6, minWidth: 0 }}>{children}</div>
+      <div style={{ display: "flex", gap: 4, flex: "none" }}>
+        {onUp && <button type="button" style={icon} onClick={onUp} title="Move up" aria-label="Move up">↑</button>}
+        {onDown && <button type="button" style={icon} onClick={onDown} title="Move down" aria-label="Move down">↓</button>}
+        {onRemove && <button type="button" style={{ ...icon, color: "#b42318" }} onClick={onRemove} title="Remove" aria-label="Remove">✕</button>}
+      </div>
+    </div>
+  );
+}
+
+const move = <T,>(xs: T[], i: number, d: -1 | 1): T[] => { const a = [...xs]; [a[i], a[i + d]] = [a[i + d], a[i]]; return a; };
+const without = <T,>(xs: T[], i: number): T[] => xs.filter((_, j) => j !== i);
+const replace = <T,>(xs: T[], i: number, x: T): T[] => xs.map((y, j) => (j === i ? x : y));
+const Add = ({ onClick, children, disabled }: { onClick: () => void; children: React.ReactNode; disabled?: boolean }) => (
+  <div><button type="button" onClick={onClick} disabled={disabled} style={btn("plain", disabled)}>+ {children}</button></div>
+);
+
+function DatasetStep({ catalog, value, onChange }: { catalog: Catalog; value: string; onChange: (id: string) => void }) {
+  return (
+    <>
+      <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 8 }}>
+        {catalog.datasets.map((d) => (
+          <button key={d.id} type="button" disabled={!d.available} onClick={() => onChange(d.id)}
+            style={{ ...btn(d.id === value ? "primary" : "plain", !d.available), textAlign: "left", padding: "8px 12px", opacity: d.available ? 1 : 0.6 }}>
+            {d.label}{!d.available && <span style={{ fontSize: 11, display: "block" }}>Coming soon</span>}
+          </button>
+        ))}
+      </div>
+      <div style={muted}>Every report can also use the fields of the job each record belongs to.</div>
+      {catalog.comingSoon.length > 0 && <div style={muted}>Coming soon: {catalog.comingSoon.join(", ")}.</div>}
+    </>
+  );
+}
+
+function ColumnsStep({ def, fields, label, update }: { def: Def; fields: CatalogField[]; label: (id: string) => string; update: (p: Partial<Def>) => void }) {
+  const used = new Set(def.columns.map((c) => c.ref));
+  const formulaFields = def.rowFormulas.map((r) => ({ id: r.id, label: `${r.label} (calculated)`, type: "number" } as CatalogField));
+  return (
+    <>
+      <div style={muted}>The fields listed for each matching record. Click a record number to open it in the CRM.</div>
+      {def.columns.map((c, i) => (
+        <Row key={`${c.ref}-${i}`} onRemove={() => update({ columns: without(def.columns, i) })}
+          onUp={i > 0 ? () => update({ columns: move(def.columns, i, -1) }) : undefined}
+          onDown={i < def.columns.length - 1 ? () => update({ columns: move(def.columns, i, 1) }) : undefined}>
+          <div style={{ display: "flex", gap: 6, alignItems: "center" }}>
+            <span style={{ fontSize: 13, flex: 1 }}>{label(c.ref)}</span>
+            <input aria-label="Column heading" placeholder="Heading (optional)" value={c.label ?? ""} maxLength={80} style={{ ...input, width: 150 }}
+              onChange={(e) => update({ columns: replace(def.columns, i, { ...c, label: e.target.value || undefined }) })} />
+          </div>
+        </Row>
+      ))}
+      {def.columns.length < LIMITS.columns && (
+        <FieldSelect fields={[...fields, ...formulaFields]} value="" placeholder="+ Add a column…" filter={(f) => !used.has(f.id)}
+          onChange={(id) => id && update({ columns: [...def.columns, { ref: id }] })} />
+      )}
+    </>
+  );
+}
+
+// ----- filters -----
+
+const NO_VALUE = new Set(["is_empty", "is_not_empty", "is_true", "is_false"]);
+
+function defaultValue(f: CatalogField | undefined, op: string): unknown {
+  if (!f || NO_VALUE.has(op)) return undefined;
+  if (f.type === "date" && op === "preset") return { preset: "this_month" };
+  return undefined;
+}
+
+function FilterEditor({ f, fields, onChange, allowAsk }: { f: Filter; fields: CatalogField[]; onChange: (f: Filter) => void; allowAsk: boolean }) {
+  const field = fields.find((x) => x.id === f.field);
+  const ops = field ? OPS_BY_TYPE[field.type] : [];
+  return (
+    <>
+      <div style={{ display: "flex", gap: 6, flexWrap: "wrap" }}>
+        <FieldSelect fields={fields} value={f.field} filter={(x) => x.filterable}
+          onChange={(id) => { const nf = fields.find((x) => x.id === id); const op = nf ? OPS_BY_TYPE[nf.type][0] : ""; onChange({ field: id, op, value: defaultValue(nf, op), ask: f.ask }); }} />
+        {field && (
+          <select aria-label="Condition" value={f.op} style={input} onChange={(e) => onChange({ ...f, op: e.target.value, value: defaultValue(field, e.target.value) })}>
+            {ops.map((o) => <option key={o} value={o}>{OP_LABEL[o] ?? o}</option>)}
+          </select>
+        )}
+      </div>
+      {field && !NO_VALUE.has(f.op) && <ValueInput field={field} op={f.op} value={f.value} onChange={(value) => onChange({ ...f, value })} optional={!!f.ask} />}
+      {allowAsk && field && !NO_VALUE.has(f.op) && (
+        <label style={{ ...muted, display: "flex", gap: 6, alignItems: "center" }}>
+          <input type="checkbox" checked={!!f.ask} onChange={(e) => onChange({ ...f, ask: e.target.checked || undefined })} />
+          Ask when running{f.ask ? " (the value above is the default; leave it empty for All)" : ""}
+        </label>
+      )}
+    </>
+  );
+}
+
+/** Value input for one filter; produces exactly the shapes the server validates. Percents are typed as 25 for 25%. */
+function ValueInput({ field, op, value, onChange, optional }: { field: CatalogField; op: string; value: unknown; onChange: (v: unknown) => void; optional?: boolean }) {
+  const t = field.type;
+  const list = (s: string) => { const xs = s.split(",").map((x) => x.trim()).filter(Boolean); return xs.length ? xs : undefined; };
+  const pct = t === "percent";
+  const toNum = (s: string) => (s.trim() === "" ? undefined : pct ? Number(s) / 100 : Number(s));
+  const fromNum = (v: unknown) => (typeof v === "number" ? String(pct ? Math.round(v * 1e6) / 1e4 : v) : "");
+  const ph = optional ? "(All)" : undefined;
+
+  if (t === "text" && op === "any_of") return <input style={input} placeholder={ph ?? "Values, separated by commas"} defaultValue={Array.isArray(value) ? value.join(", ") : ""} onChange={(e) => onChange(list(e.target.value))} />;
+  if (t === "tags") return <input style={input} placeholder={ph ?? "Tags, separated by commas"} defaultValue={Array.isArray(value) ? value.join(", ") : ""} onChange={(e) => onChange(list(e.target.value))} />;
+  if (t === "text") return <input style={input} placeholder={ph ?? "Value"} value={typeof value === "string" ? value : ""} maxLength={200} onChange={(e) => onChange(e.target.value === "" ? undefined : e.target.value)} />;
+  if (t === "number" || t === "money" || t === "percent") {
+    const unit = pct ? " %" : t === "money" ? " $" : "";
+    if (op === "between") {
+      const [a, b] = Array.isArray(value) ? value : [undefined, undefined];
+      const set = (i: 0 | 1, s: string) => { const next = [a, b]; next[i] = toNum(s); onChange(next[0] === undefined && next[1] === undefined ? undefined : next); };
+      return <div style={{ display: "flex", gap: 6, alignItems: "center" }}><input type="number" style={{ ...input, width: 110 }} placeholder="From" value={fromNum(a)} onChange={(e) => set(0, e.target.value)} /><span style={muted}>and</span><input type="number" style={{ ...input, width: 110 }} placeholder="To" value={fromNum(b)} onChange={(e) => set(1, e.target.value)} /><span style={muted}>{unit}</span></div>;
+    }
+    return <div style={{ display: "flex", gap: 6, alignItems: "center" }}><input type="number" style={{ ...input, width: 140 }} placeholder={ph} value={fromNum(value)} onChange={(e) => onChange(toNum(e.target.value))} /><span style={muted}>{unit}</span></div>;
+  }
+  if (t === "date") {
+    if (op === "preset") {
+      const v = (value ?? {}) as { preset?: string; n?: number };
+      const needsN = v.preset === "last_n_days" || v.preset === "next_n_days";
+      return (
+        <div style={{ display: "flex", gap: 6, alignItems: "center" }}>
+          <select style={input} value={v.preset ?? ""} onChange={(e) => {
+            const preset = e.target.value;
+            onChange(!preset ? undefined : preset === "last_n_days" || preset === "next_n_days" ? { preset, n: v.n ?? 30 } : { preset });
+          }}>
+            {optional && <option value="">(All)</option>}
+            {DATE_PRESETS.map((x) => <option key={x} value={x}>{PRESET_LABEL[x]}</option>)}
+          </select>
+          {needsN && <><input type="number" min={1} max={3650} style={{ ...input, width: 80 }} value={v.n ?? ""} onChange={(e) => onChange({ preset: v.preset, n: e.target.value ? Math.round(Number(e.target.value)) : undefined })} /><span style={muted}>days, incl. today</span></>}
+        </div>
+      );
+    }
+    if (op === "between") {
+      const [a, b] = Array.isArray(value) ? (value as string[]) : ["", ""];
+      const set = (i: 0 | 1, s: string) => { const next = [a ?? "", b ?? ""]; next[i] = s; onChange(next[0] || next[1] ? next : undefined); };
+      return <div style={{ display: "flex", gap: 6, alignItems: "center" }}><input type="date" style={input} value={a ?? ""} onChange={(e) => set(0, e.target.value)} /><span style={muted}>to</span><input type="date" style={input} value={b ?? ""} onChange={(e) => set(1, e.target.value)} /></div>;
+    }
+    return <input type="date" style={{ ...input, width: 160 }} value={typeof value === "string" ? value : ""} onChange={(e) => onChange(e.target.value || undefined)} />;
+  }
+  return null;
+}
+
+function FiltersStep({ def, fields, update }: { def: Def; fields: CatalogField[]; update: (p: Partial<Def>) => void }) {
+  return (
+    <>
+      <div style={muted}>Records must match every filter. Text matches ignore upper/lower case; “is not” also keeps blanks.</div>
+      {def.filters.map((f, i) => (
+        <Row key={i} onRemove={() => update({ filters: without(def.filters, i) })}>
+          <FilterEditor f={f} fields={fields} allowAsk onChange={(nf) => update({ filters: replace(def.filters, i, nf) })} />
+        </Row>
+      ))}
+      <Add disabled={def.filters.length >= LIMITS.filters} onClick={() => update({ filters: [...def.filters, { field: "", op: "" }] })}>Add a filter</Add>
+    </>
+  );
+}
+
+// ----- grouping -----
+
+function BucketSelect({ field, buckets, value, onChange }: { field: CatalogField | undefined; buckets: readonly string[]; value: string | undefined; onChange: (b: string | undefined) => void }) {
+  if (field?.type !== "date") return null;
+  return (
+    <select aria-label="Date grouping" style={input} value={value ?? ""} onChange={(e) => onChange(e.target.value || undefined)}>
+      <option value="">By…</option>
+      {buckets.map((b) => <option key={b} value={b}>{BUCKET_LABEL[b]}</option>)}
+    </select>
+  );
+}
+
+function RowsStep({ def, fields, update }: { def: Def; fields: CatalogField[]; update: (p: Partial<Def>) => void }) {
+  const byId = new Map(fields.map((f) => [f.id, f]));
+  return (
+    <>
+      <div style={muted}>Up to two levels, e.g. Owner → Customer. Each group shows its count and values; blanks are grouped last as “(blank)”.</div>
+      {def.groupBy.map((g, i) => (
+        <Row key={i} onRemove={() => update({ groupBy: without(def.groupBy, i) })} onUp={i > 0 ? () => update({ groupBy: move(def.groupBy, i, -1) }) : undefined}>
+          <div style={{ display: "flex", gap: 6 }}>
+            <FieldSelect fields={fields} value={g.field} filter={(f) => f.groupable && (f.id === g.field || f.id !== def.pivot?.field)}
+              onChange={(id) => update({ groupBy: replace(def.groupBy, i, { field: id, bucket: byId.get(id)?.type === "date" ? "month" : undefined }) })} />
+            <BucketSelect field={byId.get(g.field)} buckets={GROUP_BUCKETS} value={g.bucket} onChange={(bucket) => update({ groupBy: replace(def.groupBy, i, { ...g, bucket }) })} />
+          </div>
+        </Row>
+      ))}
+      <Add disabled={def.groupBy.length >= LIMITS.groupBy} onClick={() => update({ groupBy: [...def.groupBy, { field: "" }] })}>
+        {def.groupBy.length ? "Add a second level" : "Add a grouping"}
+      </Add>
+    </>
+  );
+}
+
+function PivotStep({ def, fields, update }: { def: Def; fields: CatalogField[]; update: (p: Partial<Def>) => void }) {
+  const byId = new Map(fields.map((f) => [f.id, f]));
+  const groupFields = new Set(def.groupBy.map((g) => g.field));
+  return (
+    <>
+      <div style={muted}>Spread the values across columns, e.g. one column per month. Dates: months, quarters or years.</div>
+      <div style={{ display: "flex", gap: 6 }}>
+        <FieldSelect fields={fields} value={def.pivot?.field} allowNone="None" filter={(f) => f.pivotable && !groupFields.has(f.id)}
+          onChange={(id) => update({ pivot: id ? { field: id, bucket: byId.get(id)?.type === "date" ? "month" : undefined } : undefined })} />
+        {def.pivot && <BucketSelect field={byId.get(def.pivot.field)} buckets={PIVOT_BUCKETS} value={def.pivot.bucket} onChange={(bucket) => update({ pivot: { ...def.pivot!, bucket } })} />}
+      </div>
+      {def.pivot && !def.values.length && <div style={noteBox}>Add a value (step 6) to fill the columns.</div>}
+    </>
+  );
+}
+
+// ----- values -----
+
+function ValuesStep({ def, fields, update, takenIds }: { def: Def; fields: CatalogField[]; update: (p: Partial<Def>) => void; takenIds: () => Set<string> }) {
+  const [openWhere, setOpenWhere] = useState<number | null>(null);
+  const aggFields = (agg: string) => fields.filter((f) => f.aggregates.includes(agg));
+  const autoLabel = (agg: string, field?: string) => (agg === "count" && !field ? "Count" : `${AGG_LABEL[agg]} of ${fields.find((f) => f.id === field)?.label ?? "…"}`);
+  return (
+    <>
+      <div style={muted}>Totals for each group and the whole report. Add “only where” conditions for COUNT IF / SUM IF, e.g. open bids.</div>
+      {def.values.map((v, i) => {
+        const set = (nv: Partial<Value>) => {
+          const merged = { ...v, ...nv };
+          const wasAuto = !v.label || v.label === autoLabel(v.agg, v.field);
+          if (wasAuto && ("agg" in nv || "field" in nv)) merged.label = autoLabel(merged.agg, merged.field);
+          update({ values: replace(def.values, i, merged) });
+        };
+        return (
+          <Row key={v.id} onRemove={() => update({ values: without(def.values, i) })} onUp={i > 0 ? () => update({ values: move(def.values, i, -1) }) : undefined}>
+            <div style={{ display: "flex", gap: 6, flexWrap: "wrap" }}>
+              <select aria-label="Calculation" style={input} value={v.agg} onChange={(e) => {
+                const agg = e.target.value;
+                set({ agg, field: v.field && aggFields(agg).some((f) => f.id === v.field) ? v.field : undefined });
+              }}>
+                {Object.keys(AGG_LABEL).map((a) => <option key={a} value={a}>{AGG_LABEL[a]}</option>)}
+              </select>
+              <FieldSelect fields={aggFields(v.agg)} value={v.field} allowNone={v.agg === "count" ? "Records" : "Choose a field…"} onChange={(id) => set({ field: id || undefined })} />
+            </div>
+            <div style={{ display: "flex", gap: 6, alignItems: "center" }}>
+              <input aria-label="Value name" style={{ ...input, flex: 1 }} value={v.label ?? ""} maxLength={80} placeholder="Name" onChange={(e) => set({ label: e.target.value || undefined })} />
+              <span style={{ ...muted, fontSize: 11 }} title="Use this name in summary formulas">id: {v.id}</span>
+            </div>
+            {(v.where?.length || openWhere === i) ? (
+              <div style={{ display: "grid", gap: 6, borderLeft: "3px solid #e0e7ff", paddingLeft: 8 }}>
+                <div style={{ ...muted, fontSize: 12 }}>Only where:</div>
+                {(v.where ?? []).map((w, j) => (
+                  <Row key={j} onRemove={() => set({ where: without(v.where ?? [], j).length ? without(v.where ?? [], j) : undefined })}>
+                    <FilterEditor f={w} fields={fields} allowAsk={false} onChange={(nw) => set({ where: replace(v.where ?? [], j, nw) })} />
+                  </Row>
+                ))}
+                <Add disabled={(v.where?.length ?? 0) >= LIMITS.whereFilters} onClick={() => set({ where: [...(v.where ?? []), { field: "", op: "" }] })}>Add a condition</Add>
+              </div>
+            ) : (
+              <div><button type="button" style={btn("link")} onClick={() => setOpenWhere(i)}>+ Only where…</button></div>
+            )}
+          </Row>
+        );
+      })}
+      <Add disabled={def.values.length >= LIMITS.values} onClick={() => update({ values: [...def.values, { id: makeId("count", takenIds()), agg: "count", label: "Count" }] })}>Add a value</Add>
+    </>
+  );
+}
+
+// ----- formulas -----
+
+function FormulaList({ title, help, list, refs, onChange, takenIds, fmt }: {
+  title: string; help: string; list: Formula[]; refs: { id: string; label: string }[]; onChange: (l: Formula[]) => void; takenIds: () => Set<string>; fmt: string;
+}) {
+  return (
+    <div style={{ display: "grid", gap: 6 }}>
+      <div style={{ fontWeight: 600, fontSize: 13 }}>{title}</div>
+      <div style={muted}>{help}</div>
+      {list.map((f, i) => (
+        <Row key={f.id} onRemove={() => onChange(without(list, i))}>
+          <div style={{ display: "flex", gap: 6 }}>
+            <input aria-label="Formula name" style={{ ...input, flex: 1 }} value={f.label} maxLength={80} placeholder="Name" onChange={(e) => onChange(replace(list, i, { ...f, label: e.target.value }))} />
+            <select aria-label="Format" style={input} value={f.format} onChange={(e) => onChange(replace(list, i, { ...f, format: e.target.value }))}>
+              {["number", "money", "percent"].map((x) => <option key={x} value={x}>{FORMAT_LABEL[x]}</option>)}
+            </select>
+          </div>
+          <input aria-label="Formula" style={{ ...input, fontFamily: "ui-monospace, monospace" }} value={f.expr} maxLength={300} placeholder="e.g. profit / pre_tax_total"
+            onChange={(e) => onChange(replace(list, i, { ...f, expr: e.target.value }))} />
+          <div style={{ display: "flex", gap: 4, flexWrap: "wrap" }}>
+            {refs.filter((r) => r.id !== f.id).map((r) => (
+              <button key={r.id} type="button" title={`Insert ${r.id}`} style={{ ...btn("plain"), padding: "1px 6px", fontSize: 11 }}
+                onClick={() => onChange(replace(list, i, { ...f, expr: `${f.expr}${f.expr && !/[\s(+\-*/]$/.test(f.expr) ? " " : ""}${r.id}` }))}>{r.label}</button>
+            ))}
+          </div>
+        </Row>
+      ))}
+      <Add disabled={list.length >= LIMITS.formulas} onClick={() => onChange([...list, { id: makeId(`calc ${list.length + 1}`, takenIds()), label: `Calculation ${list.length + 1}`, expr: "", format: fmt }])}>Add</Add>
+    </div>
+  );
+}
+
+function CalculatedStep({ def, fields, update, takenIds }: { def: Def; fields: CatalogField[]; update: (p: Partial<Def>) => void; takenIds: () => Set<string> }) {
+  const numeric = fields.filter((f) => ["number", "money", "percent"].includes(f.type)).map((f) => ({ id: f.id, label: f.label }));
+  return (
+    <>
+      <div style={muted}>Use + − * / and parentheses. Click a name to insert it. Dividing by zero shows a blank.</div>
+      <FormulaList title="Calculated columns (per record)" help="e.g. Open = Total − Paid. Add it as a column, or sum it in Values." list={def.rowFormulas}
+        refs={[...numeric, ...def.rowFormulas.map((r) => ({ id: r.id, label: r.label }))]} onChange={(rowFormulas) => update({ rowFormulas })} takenIds={takenIds} fmt="money" />
+      <FormulaList title="Summary formulas (per group and total)" help="Built from your values, e.g. Margin % = Profit ÷ Pre-tax, or Open % = Open bids ÷ All bids. Weighted correctly at every level." list={def.summaryFormulas}
+        refs={[...def.values.map((v) => ({ id: v.id, label: v.label ?? v.id })), ...def.summaryFormulas.map((s) => ({ id: s.id, label: s.label }))]} onChange={(summaryFormulas) => update({ summaryFormulas })} takenIds={takenIds} fmt="percent" />
+    </>
+  );
+}
+
+// ----- sort, chart, save -----
+
+function SortStep({ def, label, update }: { def: Def; label: (id: string) => string; update: (p: Partial<Def>) => void }) {
+  const options = [...new Set([...def.groupBy.map((g) => g.field), ...def.values.map((v) => v.id), ...def.summaryFormulas.map((s) => s.id), ...def.columns.map((c) => c.ref)])];
+  return (
+    <>
+      <div style={muted}>{def.groupBy.length ? "Groups sort by their name unless you choose a value, e.g. Open % high to low." : "Records sort by these columns."}</div>
+      {def.sort.map((s, i) => (
+        <Row key={i} onRemove={() => update({ sort: without(def.sort, i), ...(def.sort.length === 1 ? { topN: undefined } : {}) })}>
+          <div style={{ display: "flex", gap: 6 }}>
+            <select aria-label="Sort by" style={{ ...input, flex: 1 }} value={s.ref} onChange={(e) => update({ sort: replace(def.sort, i, { ...s, ref: e.target.value }) })}>
+              {options.map((o) => <option key={o} value={o}>{label(o)}</option>)}
+            </select>
+            <select aria-label="Direction" style={input} value={s.dir} onChange={(e) => update({ sort: replace(def.sort, i, { ...s, dir: e.target.value as "asc" | "desc" }) })}>
+              <option value="asc">Low to high / A–Z</option><option value="desc">High to low / Z–A</option>
+            </select>
+          </div>
+        </Row>
+      ))}
+      <Add disabled={def.sort.length >= LIMITS.sort || !options.length} onClick={() => update({ sort: [...def.sort, { ref: options[0], dir: "desc" }] })}>Add a sort</Add>
+      {def.sort.length > 0 && (
+        <label style={{ ...muted, display: "flex", gap: 6, alignItems: "center" }}>
+          Show only the top
+          <input type="number" min={1} max={LIMITS.topN} style={{ ...input, width: 80 }} value={def.topN ?? ""} placeholder="all"
+            onChange={(e) => update({ topN: e.target.value ? Math.min(LIMITS.topN, Math.max(1, Math.round(Number(e.target.value)))) : undefined })} />
+          {def.groupBy.length ? "groups" : "records"}
+        </label>
+      )}
+    </>
+  );
+}
+
+function ChartStep({ def, update }: { def: Def; update: (p: Partial<Def>) => void }) {
+  const choices = [...def.values.map((v) => ({ id: v.id, label: v.label ?? v.id })), ...def.summaryFormulas.map((s) => ({ id: s.id, label: s.label }))];
+  if (!def.groupBy.length && !def.pivot) return <div style={muted}>Add a row grouping or columns across the top to chart this report.</div>;
+  if (!choices.length) return <div style={muted}>Add a value to chart.</div>;
+  const chart = def.chart;
+  return (
+    <>
+      <div style={{ display: "flex", gap: 6 }}>
+        {(["none", "bar", "line"] as const).map((t) => (
+          <button key={t} type="button" style={btn((chart?.type ?? "none") === t ? "primary" : "plain")}
+            onClick={() => update({ chart: t === "none" ? undefined : { type: t, values: chart?.values.length ? chart.values : [choices[0].id] } })}>
+            {t === "none" ? "No chart" : t === "bar" ? "Bar" : "Line"}
+          </button>
+        ))}
+      </div>
+      {chart && (
+        <div style={{ display: "grid", gap: 4 }}>
+          <div style={muted}>Chart up to two values (shown on the report page):</div>
+          {choices.map((c) => {
+            const on = chart.values.includes(c.id);
+            return (
+              <label key={c.id} style={{ fontSize: 13, display: "flex", gap: 6 }}>
+                <input type="checkbox" checked={on} disabled={!on && chart.values.length >= 2}
+                  onChange={() => { const values = on ? chart.values.filter((x) => x !== c.id) : [...chart.values, c.id]; update({ chart: values.length ? { ...chart, values } : undefined }); }} />
+                {c.label}
+              </label>
+            );
+          })}
+        </div>
+      )}
+    </>
+  );
+}
+
+type Meta = { id: string | null; name: string; description: string; visibility: "org" | "private"; canEdit: boolean };
+function SaveStep({ meta, setMeta, saving, msg, save }: {
+  meta: Meta; setMeta: (m: Meta) => void; saving: boolean; msg: { ok: boolean; text: string; errors?: string[] } | null; save: (asNew: boolean) => void;
+}) {
+  const canOverwrite = !!meta.id && meta.canEdit;
+  return (
+    <>
+      <label style={{ display: "grid", gap: 4, fontSize: 13 }}>Name
+        <input style={input} value={meta.name} maxLength={120} placeholder="e.g. Open bids by owner" onChange={(e) => setMeta({ ...meta, name: e.target.value })} />
+      </label>
+      <label style={{ display: "grid", gap: 4, fontSize: 13 }}>Description <span style={muted}>(optional)</span>
+        <textarea style={{ ...input, minHeight: 50, fontFamily: "inherit" }} value={meta.description} maxLength={2000} onChange={(e) => setMeta({ ...meta, description: e.target.value })} />
+      </label>
+      <div style={{ display: "grid", gap: 4, fontSize: 13 }}>
+        <label style={{ display: "flex", gap: 6 }}><input type="radio" checked={meta.visibility === "org"} onChange={() => setMeta({ ...meta, visibility: "org" })} />Shared with my company <span style={muted}>(colleagues can run and copy it; only you can change it)</span></label>
+        <label style={{ display: "flex", gap: 6 }}><input type="radio" checked={meta.visibility === "private"} onChange={() => setMeta({ ...meta, visibility: "private" })} />Only me</label>
+      </div>
+      <div style={{ display: "flex", gap: 8 }}>
+        {(canOverwrite || !meta.id) && <button type="button" disabled={saving} style={btn("primary", saving)} onClick={() => save(false)}>{saving ? "Saving…" : "Save"}</button>}
+        {meta.id && <button type="button" disabled={saving} style={btn(canOverwrite ? "plain" : "primary", saving)} onClick={() => save(true)}>{canOverwrite ? "Save as a new report" : "Save as my copy"}</button>}
+      </div>
+      {msg && (msg.ok ? <div style={{ color: "#067647", fontSize: 13 }}>{msg.text}</div> : (
+        <div style={errorBox}>
+          <div style={{ fontWeight: 600 }}>{msg.text}</div>
+          {msg.errors && <ul style={{ margin: "6px 0 0", paddingLeft: 18 }}>{msg.errors.map((e, i) => <li key={i}>{e}</li>)}</ul>}
+        </div>
+      ))}
+    </>
+  );
+}

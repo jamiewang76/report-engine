@@ -436,3 +436,21 @@ describe("performance", () => {
     expect(ms).toBeLessThan(3000);
   });
 });
+
+describe("percents", () => {
+  it("CRM percents stored 0–100 become fractions (0.5 = 50%) for filters, values and display", () => {
+    const jobs: CacheRow[] = [
+      { org_id: ORG, id: "p1", owner_name: "Ann", win_probability: 50 },
+      { org_id: ORG, id: "p2", owner_name: "Ann", win_probability: 90 },
+      { org_id: ORG, id: "p3", owner_name: "Bob", win_probability: 10 },
+      { org_id: ORG, id: "p4", owner_name: "Bob", win_probability: null },
+    ];
+    const r = run({
+      dataset: "jobs", columns: [{ ref: "win_probability" }], filters: [{ field: "win_probability", op: "gte", value: 0.5 }],
+      values: [{ id: "lo", agg: "min", field: "win_probability" }, { id: "hi", agg: "max", field: "win_probability" }],
+    }, jobs);
+    expect(r.rowCount).toBe(2);
+    expect(r.totals).toEqual({ lo: 0.5, hi: 0.9 });
+    expect(r.preview.map((x) => x.win_probability)).toEqual([0.5, 0.9]);
+  });
+});

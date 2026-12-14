@@ -34,6 +34,8 @@ export type Field = {
   groupable?: boolean;
   pivotable?: boolean;
   description?: string;
+  /** Percent stored as 0–100 in the CRM. Inside the builder every percent is a fraction (0.25 = 25%). */
+  percentOf100?: boolean;
 };
 
 export type Dataset = {
@@ -101,7 +103,7 @@ const JOB_FIELDS: Field[] = [
   col("material_cost", "Est. material cost", "money"),
   col("labor_cost", "Est. labor cost", "money"),
   col("other_cost", "Est. other cost", "money"),
-  col("win_probability", "Win probability", "percent", { description: "As entered in the CRM (0–100)." }),
+  col("win_probability", "Win probability", "percent", { percentOf100: true }),
   raw("lost_reason", "Lost reason", "text", "lostReason"),
   {
     id: "tags", label: "Tags", type: "tags",
@@ -181,7 +183,9 @@ const BID_FIELDS: Field[] = [
   col("pre_tax_total", "Pre-tax", "money"),
   col("amount", "Total", "money"),
   col("profit", "Profit", "money"),
-  col("margin_pct", "Margin %", "percent", { description: "Per bid. For a total, use a summary formula: SUM(Profit) / SUM(Pre-tax)." }),
+  col("margin_pct", "Margin %", "percent", {
+    percentOf100: true, // B0: confirm the CRM's scale on real bids
+    description: "Per bid. For a total, use a summary formula: SUM(Profit) / SUM(Pre-tax)." }),
   col("material_cost", "Material", "money"),
   col("labor_cost", "Labor", "money"),
 ];

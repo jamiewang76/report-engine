@@ -1,0 +1,96 @@
+import { describe, expect, it } from "vitest";
+import { renderToString } from "react-dom/server";
+import { getCatalog } from "@/lib/builder/service";
+import type { Store } from "@/lib/store/types";
+import type { ReactElement } from "react";
+import { validateTemplate } from "@/lib/builder/template";
+import Builder, { forPreview, STEPS, type Def } from "./Builder";
+import ResultView from "./ResultView";
+import type { Catalog } from "./ui";
+import { runTemplate } from "@/lib/builder/engine";
+import { catalogFor } from "@/lib/builder/catalog";
+
+/** B4: every builder step renders against the real catalog; the preview payload is always valid while editing. */
+
+/** Server-rendered HTML without React's text separators (<!-- -->). */
+const render = (el: ReactElement) => renderToString(el).replace(/<!-- -->/g, "");
+
+const session = { userId: "u", orgId: "A", email: null, name: "U" };
+async function catalog(): Promise<Catalog> {
+  const r = await getCatalog({ store: { kind: "postgres" } as Store }, session);
+  return r.body as Catalog;
+}
+
+const DEF: Def = {
+  schemaVersion: 1, dataset: "invoices",
+  columns: [{ ref: "number" }, { ref: "account_name" }, { ref: "amount" }],
+  filters: [
+    { field: "invoice_date", op: "preset", value: { preset: "this_year" } },
+    { field: "status", op: "any_of", value: ["Sent", "Paid"], ask: true },
+    { field: "job.win_probability", op: "gte", value: 0.5 },
+  ],
+  groupBy: [{ field: "account_name" }], pivot: { field: "invoice_date", bucket: "month" },
+  values: [{ id: "total", agg: "sum", field: "amount", label: "Total" }, { id: "paid", agg: "sum", field: "paid_amount", label: "Paid", where: [{ field: "status", op: "is", value: "Paid" }] }],
+  rowFormulas: [{ id: "open", label: "Open", expr: "amount - paid_amount", format: "money" }],
+  summaryFormulas: [{ id: "paid_pct", label: "Paid %", expr: "paid / total", format: "percent" }],
+  sort: [{ ref: "paid_pct", dir: "desc" }], topN: 10, chart: { type: "bar", values: ["total"] },
+};
+
+describe("builder UI", () => {
+  it("every step renders, for a new report and a saved one", async () => {
+    const cat = await catalog();
+    for (const step of STEPS) {
+      const fresh = render(<Builder catalog={cat} initial={null} openStep={step} />);
+      expect(fresh).toContain("New report");
+      const saved = render(<Builder catalog={cat} initial={{ id: "t1", name: "Paid by customer", description: "", visibility: "org", definition: DEF, canEdit: false }} openStep={step} />);
+      expect(saved).toContain("Paid by customer");
+      expect(saved).toContain("A colleague created this report");
+    }
+    const filters = render(<Builder catalog={cat} initial={{ id: "t1", name: "x", description: "", visibility: "org", definition: DEF, canEdit: true }} openStep="filters" />);
+    expect(filters).toContain("Ask when running");
+    expect(filters).toMatch(/value="50"/); // a percent shows as 50 (stored as 0.5)
+  });
+
+  it("datasets not synced yet are offered as Coming soon, not selectable", async () => {
+    const html = render(<Builder catalog={await catalog()} initial={null} openStep="dataset" />);
+    expect(html).toMatch(/disabled=""[^>]*>Bids<span[^>]*>Coming soon/);
+  });
+
+  it("the full example definition is valid, and so is the preview payload of a half-edited one", () => {
+    expect(validateTemplate(DEF, [])).toMatchObject({ ok: true });
+    const editing: Def = {
+      ...DEF,
+      filters: [...DEF.filters, { field: "", op: "" }, { field: "due_date", op: "before" }],
+      groupBy: [...DEF.groupBy, { field: "" }],
+      values: [...DEF.values, { id: "avg_x", agg: "avg" }, { id: "n", agg: "count", where: [{ field: "status", op: "is" }] }],
+      rowFormulas: [...DEF.rowFormulas, { id: "calc_2", label: "Calculation 2", expr: " ", format: "money" }],
+    };
+    expect(validateTemplate(editing, []).ok).toBe(false);
+    expect(validateTemplate(forPreview(editing), [])).toMatchObject({ ok: true });
+  });
+
+  it("results render: grouped + pivot table with totals, records with CRM links", () => {
+    const fields = catalogFor("invoices", []);
+    const rows = [
+      { org_id: "A", id: "i1", number: "INV-1", account_name: "Acme", amount: 100, paid_amount: 100, status: "Paid", invoice_date: "2026-01-05T00:00:00+00:00" },
+      { org_id: "A", id: "i2", number: "INV-2", account_name: "Acme", amount: 50, paid_amount: 0, status: "Sent", invoice_date: "2026-02-05T00:00:00+00:00" },
+      { org_id: "A", id: "i3", number: "INV-3", account_name: "Beta", amount: -20, paid_amount: 0, status: "Sent", invoice_date: "2026-02-10T00:00:00+00:00" },
+    ];
+    const def = validateTemplate({ ...DEF, filters: [], sort: [], topN: undefined }, []);
+    if (!def.ok) throw new Error(def.errors.join());
+    const r = runTemplate({ def: def.value, fields, orgId: "A", rows, asOf: "2026-03-31" });
+    const html = render(<ResultView result={{ ...r, rows: undefined } as never} />);
+    for (const s of ["Jan 2026", "Feb 2026", "Acme", "Beta", "$130.00", "-$20.00", "Paid %", "76.9%"]) expect(html).toContain(s);
+    expect(html).toContain("Show the 3 matching records");
+    const flat = runTemplate({ def: { ...def.value, groupBy: [], pivot: undefined, summaryFormulas: [], values: [] }, fields, orgId: "A", rows, asOf: "2026-03-31" });
+    const list = render(<ResultView result={flat as never} />);
+    expect(list).toContain('href="https://crm.measuresquare.com/crm/sales/invoices/i1"');
+    expect(list).toContain('rel="noopener noreferrer"');
+  });
+
+  it("errors from the engine show as a message, not a table", () => {
+    const html = render(<ResultView result={{ status: "too_many_rows", message: "60,000 invoices match; the limit is 50,000. Narrow your filters.", rowCount: 60000 }} />);
+    expect(html).toContain("Narrow your filters");
+    expect(html).not.toContain("<table");
+  });
+});
