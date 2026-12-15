@@ -3,10 +3,11 @@ import { useEffect, useState } from "react";
 import type { DataStatus } from "@/lib/orgs";
 import { Icon } from "./icons";
 import { useSync } from "./useSync";
+import { ConfirmResync } from "./ConfirmResync";
 
 /** Shows when the org's data was last refreshed. Only syncs when the button is clicked — never on page load. */
 export default function RefreshPanel({ status: initial }: { status: DataStatus }) {
-  const { busy, start: refresh, message: syncMessage, status } = useSync(initial, { done: "Synced.", failed: "Sync failed." });
+  const { busy, start: refresh, message: syncMessage, status, confirm, confirmResync, cancelResync } = useSync(initial, { done: "Synced.", failed: "Sync failed." });
   const message = syncMessage ?? (status.lastError ? { text: status.lastError, error: true } : null);
   // Format in the viewer's own timezone (after mount, so server and client HTML match).
   const [when, setWhen] = useState<string | null>(null);
@@ -31,6 +32,7 @@ export default function RefreshPanel({ status: initial }: { status: DataStatus }
       >
         {running ? "Syncing… (can take a few minutes)" : "Sync CRM data"}
       </button>
+      {confirm && <ConfirmResync lastSyncAt={confirm.lastSyncAt} onConfirm={confirmResync} onCancel={cancelResync} />}
     </div>
   );
 }

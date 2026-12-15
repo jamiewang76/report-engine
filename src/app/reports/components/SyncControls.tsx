@@ -5,16 +5,18 @@ import { useRouter } from "next/navigation";
 import { useEffect, useRef, useState } from "react";
 import type { DataStatus } from "@/lib/orgs";
 import { useSync } from "@/app/components/useSync";
+import { ConfirmResync } from "@/app/components/ConfirmResync";
 
 /** Header "Refresh" button: syncs the org (rate-limited server-side; in the background on the Appwrite Site), then re-renders the report. */
 export function RefreshButton({ status }: { status: DataStatus }) {
-  const { busy: disabled, start: refresh, message: msg } = useSync(status, { done: "Data refreshed.", failed: "Refresh failed." });
+  const { busy: disabled, start: refresh, message: msg, confirm, confirmResync, cancelResync } = useSync(status, { done: "Data refreshed.", failed: "Refresh failed." });
   return (
     <span style={{ display: "inline-flex", gap: 8, alignItems: "center" }}>
       <button type="button" onClick={refresh} disabled={disabled} style={{ padding: "5px 12px", borderRadius: 8, border: "1px solid #d0d5dd", background: "#fff", cursor: disabled ? "default" : "pointer", fontSize: 13, color: disabled ? "#98a2b3" : "#1a1a1a" }}>
         {disabled ? "Refreshing…" : "Refresh"}
       </button>
       {msg && <span style={{ fontSize: 12, color: msg.error ? "#b42318" : "#067647" }}>{msg.text}</span>}
+      {confirm && <ConfirmResync lastSyncAt={confirm.lastSyncAt} onConfirm={confirmResync} onCancel={cancelResync} />}
     </span>
   );
 }
@@ -31,7 +33,7 @@ export function PreparingData({ running }: { running: boolean }) {
     if (!started.current && !running) {
       started.current = true;
       fetch(p("/api/sync"), { method: "POST" })
-        .then(async (res) => { if (!res.ok && res.status !== 429) setNote((await res.json().catch(() => ({}))).error ?? "Couldn't start the data sync."); })
+        .then(async (res) => { if (!res.ok && res.status !== 409) setNote((await res.json().catch(() => ({}))).error ?? "Couldn't start the data sync."); })
         .catch(() => setNote("Couldn't start the data sync."))
         .finally(() => router.refresh());
     }

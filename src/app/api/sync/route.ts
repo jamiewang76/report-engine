@@ -27,15 +27,29 @@ export async function GET(req: NextRequest) {
   return NextResponse.json(results);
 }
 
-export async function POST() {
+/** A sync started this recently needs the user's confirmation before another one (Jamie, 2026-12-15: was a hard 429). */
+const RECENT_MS = 15 * 60_000;
+/** A run still "running" this soon after its start is treated as in progress (longer = killed; closed by the nightly). */
+const RUNNING_MS = 20 * 60_000;
+
+export async function POST(req: Request) {
   const s = await getSession();
   if (!s) return NextResponse.json({ error: "Not signed in" }, { status: 401 });
   const staff = await isSuperAdmin(store(), s); // staff may refresh to preview draft reports
   if (!staff && !(await orgSyncs(store(), s.orgId))) {
     return NextResponse.json({ error: "No reports are set up for your company yet." }, { status: 403 });
   }
-  // Simple per-org rate limit: one manual refresh per 15 minutes.
-  if (await store().syncRuns.startedSince(s.orgId, new Date(Date.now() - 15 * 60_000))) return NextResponse.json({ error: "Data was refreshed less than 15 minutes ago. Try again later." }, { status: 429 });
+  const confirmed = ((await req.json().catch(() => null)) as { confirm?: unknown } | null)?.confirm === true;
+  const last = await store().syncRuns.latest(s.orgId);
+  const lastStart = last ? Date.parse(last.started_at) : 0;
+  // Never two at once for one company (the sync function's per-org lock would refuse it anyway).
+  if (last?.status === "running" && Date.now() - lastStart < RUNNING_MS) {
+    return NextResponse.json({ error: "A sync is already running for your company. It usually takes under a minute.", running: true }, { status: 409 });
+  }
+  // Synced less than 15 minutes ago: ask first ("are you sure?"), go ahead once confirmed.
+  if (last && Date.now() - lastStart < RECENT_MS && !confirmed) {
+    return NextResponse.json({ needsConfirm: true, lastSyncAt: last.finished_at ?? last.started_at }, { status: 409 });
+  }
   if (asyncSyncEnabled()) {
     // Appwrite Site (30 s request cap): the sync runs in the re-sync function; the page polls "last synced".
     try {

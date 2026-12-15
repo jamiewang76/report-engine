@@ -33,16 +33,24 @@ export function useSync(status: DataStatus, texts: { done: string; failed: strin
   const [message, setMessage] = useState<{ text: string; error: boolean } | null>(null);
   const [live, setLive] = useState<DataStatus>(status);
   const wait = useRef<SyncWait | null>(null);
+  /** Set when the server asks "are you sure?" (synced less than 15 minutes ago): the time of that last sync. */
+  const [confirm, setConfirm] = useState<{ lastSyncAt: string } | null>(null);
 
   // A newer server render (navigation, refresh) replaces what we fetched.
   useEffect(() => setLive(status), [status.lastRefreshedAt, status.running, status.lastError]); // eslint-disable-line react-hooks/exhaustive-deps
 
-  async function start() {
+  async function start(confirmed = false) {
     setPhase("starting");
     setMessage(null);
+    setConfirm(null);
     try {
-      const res = await fetch(p("/api/sync"), { method: "POST" });
+      const res = await fetch(p("/api/sync"), { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ confirm: confirmed }) });
       const body = await res.json().catch(() => ({}));
+      if (res.status === 409 && body.needsConfirm) {
+        setConfirm({ lastSyncAt: String(body.lastSyncAt) });
+        setPhase("idle");
+        return;
+      }
       if (res.status === 202) {
         wait.current = { from: live.lastRefreshedAt, since: Date.now(), sawRunning: false };
         setPhase("waiting");
@@ -87,5 +95,13 @@ export function useSync(status: DataStatus, texts: { done: string; failed: strin
     return () => { stopped = true; clearInterval(t); };
   }, [active, router, texts.done, texts.failed]);
 
-  return { busy: phase !== "idle" || live.running, start, message, status: live };
+  return {
+    busy: phase !== "idle" || live.running,
+    start: () => start(false),
+    message,
+    status: live,
+    confirm,
+    confirmResync: () => start(true),
+    cancelResync: () => setConfirm(null),
+  };
 }
