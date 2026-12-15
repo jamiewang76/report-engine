@@ -51,12 +51,17 @@ async function main() {
       if (v.source !== "optional") missing.push(`${v.key}: ${v.source}`);
       continue;
     }
-    const action = existing.has(v.key) ? "update" : "create";
+    const old = existing.get(v.key);
+    // Appwrite can't turn a secret variable back into a plain one: delete and re-create it (e.g. STORE, made secret by hand).
+    const action = !old ? "create" : old.secret && !v.secret ? "recreate" : "update";
     if (apply) {
-      if (action === "update") await sites.updateVariable({ siteId: SITE_ID, variableId: existing.get(v.key)!.$id, key: v.key, value, secret: v.secret });
-      else await sites.createVariable({ siteId: SITE_ID, variableId: v.key, key: v.key, value, secret: v.secret });
+      if (action === "update") await sites.updateVariable({ siteId: SITE_ID, variableId: old!.$id, key: v.key, value, secret: v.secret });
+      else {
+        if (action === "recreate") await sites.deleteVariable({ siteId: SITE_ID, variableId: old!.$id });
+        await sites.createVariable({ siteId: SITE_ID, variableId: action === "recreate" ? "unique()" : v.key, key: v.key, value, secret: v.secret });
+      }
     }
-    console.log(`${apply ? "done " : "would"} ${action.padEnd(6)} ${v.key.padEnd(26)} ${v.secret ? "secret" : "plain "} fp=${fp(value)} (${note})`);
+    console.log(`${apply ? "done " : "would"} ${action.padEnd(8)} ${v.key.padEnd(26)} ${v.secret ? "secret" : "plain "} fp=${fp(value)} (${note})`);
   }
   if (missing.length) console.log(`\nMissing from .env.local (not set on the Site):\n  ${missing.join("\n  ")}`);
   console.log(apply ? "\nRedeploy the Site so the new variables take effect." : "\nDry run. Re-run with -- --apply to write.");
