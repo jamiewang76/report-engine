@@ -1,5 +1,6 @@
 /**
- * Copy the app's env vars from .env.local to the Appwrite Site as variables, without printing any value.
+ * Copy the app's env vars from .env.local to the Appwrite Site as variables, without printing any secret value.
+ * STORE is fixed to "postgres" (the Site runs on Appwrite Postgres); DATABASE_URL is the re_app connection string.
  *   npm run appwrite:push-env            (dry run: shows what would be set, and what's missing)
  *   npm run appwrite:push-env -- --apply
  * Output per key: set / updated / missing, plus an 8-hex SHA-256 fingerprint so two copies can be compared.
@@ -11,7 +12,9 @@ import crypto from "node:crypto";
 import { AppwriteException, Client, Sites } from "node-appwrite";
 
 const SITE_ID = "report-engine";
-const VARS: { key: string; secret: boolean; generate?: boolean; source: string }[] = [
+const VARS: { key: string; secret: boolean; generate?: boolean; fixed?: string; source: string }[] = [
+  { key: "STORE", secret: false, fixed: "postgres", source: "the Site runs on Appwrite Postgres (Report Builder needs it)" },
+  { key: "DATABASE_URL", secret: true, source: "Appwrite Postgres connection string for re_app (pooler), same as local" },
   { key: "SESSION_SECRET", secret: true, generate: true, source: "any random 32+ bytes" },
   { key: "TOKEN_ENCRYPTION_KEY", secret: true, source: "MUST equal the key Vercel uses (decrypts stored refresh tokens)" },
   { key: "CRON_SECRET", secret: true, generate: true, source: "any random value" },
@@ -38,8 +41,8 @@ async function main() {
   const missing: string[] = [];
 
   for (const v of VARS) {
-    let value = process.env[v.key];
-    let note = "from .env.local";
+    let value = v.fixed ?? process.env[v.key];
+    let note = v.fixed ? "fixed" : "from .env.local";
     if (!value && v.generate) {
       value = crypto.randomBytes(32).toString("base64");
       note = "generated";
