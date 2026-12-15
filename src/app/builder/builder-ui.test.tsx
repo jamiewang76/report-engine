@@ -42,6 +42,7 @@ describe("builder UI", () => {
     for (const step of STEPS) {
       const fresh = render(<Builder catalog={cat} initial={null} openStep={step} />);
       expect(fresh).toContain('value="Job Report"'); // named from the choices until the user types a title
+      expect(fresh).not.toContain("[object Object]");
       const saved = render(<Builder catalog={cat} initial={{ id: "t1", name: "Paid by customer", description: "", visibility: "org", definition: DEF, canEdit: false }} openStep={step} />);
       expect(saved).toContain("Paid by customer");
       expect(saved).toContain("A colleague created this report");
@@ -89,6 +90,7 @@ describe("builder UI", () => {
     expect(list).toContain('rel="noopener noreferrer"');
     // columns fit their data (no stretched 100% table); headings drag only when the builder allows it
     expect(list).not.toContain("width:100%");
+    expect(list).toContain("width:max-content");
     expect(list).not.toContain('draggable="true"');
     const drag = render(<ResultView result={flat as never} onMoveColumn={() => {}} />);
     expect((drag.match(/<th[^>]*draggable="true"/g) ?? []).length).toBe(flat.status === "ok" ? flat.columns.length : -1);

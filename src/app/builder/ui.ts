@@ -12,7 +12,7 @@ export type CatalogField = {
   hidden?: boolean;
 };
 export type CatalogDataset = { id: string; label: string; available: boolean; fields: CatalogField[] };
-export type Catalog = { datasets: CatalogDataset[]; comingSoon: string[] };
+export type Catalog = { datasets: CatalogDataset[]; comingSoon: { label: string; reason: string }[] };
 
 export const card: React.CSSProperties = { background: "#fff", border: "1px solid #e4e7ec", borderRadius: 12, padding: 16 };
 export const muted: React.CSSProperties = { color: "#667085", fontSize: 13 };

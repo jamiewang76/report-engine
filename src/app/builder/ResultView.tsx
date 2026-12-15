@@ -150,7 +150,7 @@ export default function ResultView({ result: r, rowNoun = { one: "record", many:
   const headTop = r.pivot && !oneHeader ? 29 : 0;
   const recordsTable = (
     <div style={{ ...card, padding: 0, overflow: "auto", maxHeight }}>
-      <table style={{ borderCollapse: "collapse" }}>
+      <table style={{ borderCollapse: "collapse", width: "max-content" }}>
         <thead><tr>{r.columns.map((c) => { const d = dragHead(c.ref); return <th key={c.ref} {...d} style={{ ...th, ...(isNumeric(c.format) ? num : {}), ...d.style }}>{c.label}</th>; })}</tr></thead>
         <tbody>
           {r.preview.map((row, i) => <tr key={i}>{r.columns.map((c) => <RecordCell key={c.ref} c={c} row={row} />)}</tr>)}
@@ -183,7 +183,7 @@ export default function ResultView({ result: r, rowNoun = { one: "record", many:
               {inline && <span>Open a group to see its {rowNoun.many}.</span>}
             </div>
           )}
-          <table style={{ borderCollapse: "collapse" }}>
+          <table style={{ borderCollapse: "collapse", width: "max-content" }}>
             <thead>
               {r.pivot && (
                 <tr>

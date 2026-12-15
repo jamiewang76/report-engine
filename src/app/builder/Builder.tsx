@@ -1,5 +1,5 @@
 "use client";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { Fragment, useEffect, useMemo, useRef, useState } from "react";
 import { p } from "@/lib/basePath";
 import { DATE_PRESETS, GROUP_BUCKETS, LIMITS, OP_LABEL, OPS_BY_TYPE, PIVOT_BUCKETS } from "@/lib/builder/template";
 import ResultView, { type SlimResult } from "./ResultView";
@@ -508,7 +508,7 @@ function DatasetStep({ catalog, value, onChange }: { catalog: Catalog; value: st
         ))}
       </div>
       <div style={muted}>Every report can also use the fields of the job each record belongs to.</div>
-      {catalog.comingSoon.length > 0 && <div style={muted}>Coming soon: {catalog.comingSoon.join(", ")}.</div>}
+      {catalog.comingSoon.length > 0 && <div style={muted}>Coming soon: {catalog.comingSoon.map((c, i) => <Fragment key={c.label}>{i > 0 && ", "}<span title={c.reason} style={{ borderBottom: "1px dotted #98a2b3" }}>{c.label}</span></Fragment>)}.</div>}
     </>
   );
 }
