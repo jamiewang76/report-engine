@@ -179,12 +179,16 @@ async function syncDeals(crm: CrmClient, orgId: string, since: string | null) {
   return rows.length;
 }
 
-type CachedInvoice = { id: string; paid_amount: number | null; retainage_amount: number | null; last_updated_on: string | null };
+type CachedInvoice = { id: string; paid_amount: number | null; retainage_amount: number | null; last_updated_on: string | null; synced_at?: string | null };
+
+/** Weekly full pass: also re-read up to this many invoices not re-read for 6 days, oldest first (A8). */
+export const INVOICE_REFRESH_CAP = 600;
+const INVOICE_REFRESH_AGE_MS = 6 * 24 * 3600_000;
 
 /** Which listed invoices need their detail (re)fetched: new, open, payment changed, retainage, or edited since cached. */
-export function invoicesNeedingDetail(list: InvoiceSummary[], cached: CachedInvoice[]): InvoiceSummary[] {
+export function invoicesNeedingDetail(list: InvoiceSummary[], cached: CachedInvoice[], refresh?: { now: number }): InvoiceSummary[] {
   const known = new Map(cached.map((r) => [r.id, r]));
-  return list.filter((i) => {
+  const needed = list.filter((i) => {
     const k = known.get(i.id);
     if (!k) return true;
     const open = Number(i.amount ?? 0) - Number(i.paidAmount ?? 0) > 0; // cents
@@ -192,16 +196,23 @@ export function invoicesNeedingDetail(list: InvoiceSummary[], cached: CachedInvo
     const edited = !!i.lastUpdatedOn && (!k.last_updated_on || Date.parse(i.lastUpdatedOn) !== Date.parse(k.last_updated_on));
     return open || paidChanged || edited || Number(k.retainage_amount ?? 0) > 0;
   });
+  if (!refresh) return needed;
+  // Full pass: a CRM change that doesn't move "last edited" (a job renamed, a job linked later) would otherwise stay
+  // stale forever on paid invoices. Re-read the longest-unread ones, capped so big companies refresh over a few weeks.
+  const taken = new Set(needed.map((i) => i.id));
+  const at = (i: InvoiceSummary) => { const t = known.get(i.id)?.synced_at; return t ? Date.parse(t) : 0; };
+  const stale = list.filter((i) => !taken.has(i.id) && refresh.now - at(i) > INVOICE_REFRESH_AGE_MS).sort((a, b) => at(a) - at(b));
+  return [...needed, ...stale.slice(0, INVOICE_REFRESH_CAP)];
 }
 
 /**
  * Invoices: the list endpoint has no "updated since" filter, so we pull the full list and fetch detail only where needed
- * (invoicesNeedingDetail). Invoices no longer listed (deleted in the CRM) are removed from the cache.
+ * (invoicesNeedingDetail; on a full pass also the longest-unread ones). Invoices no longer listed (deleted in the CRM) are removed from the cache.
  */
-async function syncInvoices(crm: CrmClient, orgId: string) {
+async function syncInvoices(crm: CrmClient, orgId: string, full = false) {
   const list = await crm.all<InvoiceSummary>("/api/Invoices", {});
-  const cached = await store().cache(orgId).selectAll<CachedInvoice>("invoices", "id, paid_amount, retainage_amount, last_updated_on");
-  const needsDetail = invoicesNeedingDetail(list, cached);
+  const cached = await store().cache(orgId).selectAll<CachedInvoice>("invoices", "id, paid_amount, retainage_amount, last_updated_on, synced_at");
+  const needsDetail = invoicesNeedingDetail(list, cached, full ? { now: Date.now() } : undefined);
   const details = await mapLimit(needsDetail, CONCURRENCY, (i) => crm.get<InvoiceDetail>(`/api/Invoices/${i.id}`));
   const byId = new Map(list.map((i) => [i.id, i]));
   await upsertAll(orgId, "invoices", details.map((d) => invoiceRow(byId.get(d.id), d)));
@@ -279,7 +290,7 @@ export async function syncOrgSteps(orgId: string, opts: SyncSteps = {}): Promise
       if (d === "deals") {
         progress.cursorAt = new Date(Date.now() - CURSOR_MARGIN_MS).toISOString();
         progress.counts.deals = await syncDeals(crm, orgId, since);
-      } else if (d === "invoices") progress.counts.invoices = await syncInvoices(crm, orgId);
+      } else if (d === "invoices") progress.counts.invoices = await syncInvoices(crm, orgId, progress.since == null);
       else if (d === "purchase_orders") progress.counts.purchase_orders = await syncOrders(crm, orgId, "/api/PurchaseOrders", "purchase_orders", purchaseOrderRow);
       else progress.counts.work_orders = await syncOrders(crm, orgId, "/api/WorkOrders", "work_orders", workOrderRow);
       progress.done.push(d);

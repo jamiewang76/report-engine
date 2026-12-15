@@ -3,7 +3,7 @@ import { describe, expect, it, vi } from "vitest";
 vi.mock("@/lib/store", () => ({ store: () => ({}) }));
 vi.mock("@/lib/crm/connection", () => ({ clientForOrg: async () => ({}) }));
 
-const { invoiceRow, invoicesNeedingDetail, money, pick, purchaseOrderRow, workOrderRow } = await import("./sync");
+const { INVOICE_REFRESH_CAP, invoiceRow, invoicesNeedingDetail, money, pick, purchaseOrderRow, workOrderRow } = await import("./sync");
 
 describe("CRM money is integer cents", () => {
   it("converts cents to dollars exactly; null stays null", () => {
@@ -52,6 +52,22 @@ describe("invoicesNeedingDetail", () => {
     expect(invoicesNeedingDetail([li({ lastUpdatedOn: "2026-02-01T00:00:00Z" })], [cached()])).toHaveLength(1); // edited
     expect(invoicesNeedingDetail([li({})], [cached({ last_updated_on: null })])).toHaveLength(1); // never stored
     expect(invoicesNeedingDetail([li({})], [cached({ retainage_amount: 5 })])).toHaveLength(1); // retainage
+  });
+
+  it("full pass: also re-reads paid, unedited invoices not read for 6 days, oldest first, capped", () => {
+    const now = Date.parse("2026-12-20T09:00:00Z");
+    const daysAgo = (d: number) => new Date(now - d * 86400_000).toISOString();
+    expect(invoicesNeedingDetail([li({})], [cached({ synced_at: daysAgo(30) })], { now })).toHaveLength(1); // stale name fix
+    expect(invoicesNeedingDetail([li({})], [cached({ synced_at: daysAgo(2) })], { now })).toHaveLength(0); // read recently
+    expect(invoicesNeedingDetail([li({})], [cached({ synced_at: daysAgo(30) })])).toHaveLength(0); // incremental: never
+    const n = INVOICE_REFRESH_CAP + 50;
+    const list = Array.from({ length: n }, (_, k) => li({ id: `i${k}` }));
+    const rows = Array.from({ length: n }, (_, k) => cached({ id: `i${k}`, synced_at: daysAgo(10 + k) })); // higher k = older
+    const got = invoicesNeedingDetail([...list, li({ id: "new" })], rows, { now });
+    expect(got).toHaveLength(INVOICE_REFRESH_CAP + 1); // the new one + the cap
+    expect(got[0].id).toBe("new");
+    expect(got[1].id).toBe(`i${n - 1}`); // oldest first
+    expect(got.some((i) => i.id === "i0")).toBe(false); // newest of the stale ones waits for next week
   });
 });
 
