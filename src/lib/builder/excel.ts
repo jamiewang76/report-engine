@@ -10,8 +10,9 @@ import type { TemplateDefinition } from "./template";
 /**
  * Excel export of a Report Builder result, per docs/report-standard.md §6:
  *   Report sheet: header block (title, description, Company, Reporter, Report date, Filters · Data as of), Summary,
- *     then the grouped / split-into-columns table (one row per group, parent labels repeated, no merges) with
- *     SUBTOTAL(9, …) subtotals and grand total for summable values; a list report puts its records here instead.
+ *     then the grouped / split-into-columns table (parent labels repeated, no merges): with record columns, each group
+ *     lists its records then a subtotal row (as on the web page); without, one row per group. SUBTOTAL(9, …) subtotals
+ *     and grand total for summable values; a list report puts its records here instead.
  *   Detail sheet (grouped reports with columns): every matching record, CRM hyperlinks on record numbers.
  *   Notes sheet: the report's definition in words, calculated fields, limits.
  * Every number, money, percent and date is a typed value; header rows bold, frozen, autofiltered; no merged cells.
@@ -94,19 +95,50 @@ function summaryBlock(ws: ExcelJS.Worksheet, r: Ok, noun: string, start: number)
   return row + 1;
 }
 
-/** Grouped (and split-into-columns) table. Returns nothing; writes from `start`. */
+/** Record cells (the report's columns) from column `from`, with CRM hyperlinks on record numbers. */
+function recordCells(xr: ExcelJS.Row, cols: OutColumn[], rec: Record<string, unknown>, from: number) {
+  cols.forEach((c, i) => {
+    const v = typed(c.format, rec[c.ref]);
+    const url = c.link ? recordUrl(c.link, rec[`${c.ref}__id`], c.ref.startsWith("job.") ? null : rec.__job) : null;
+    const cell = xr.getCell(from + i);
+    if (url && v != null) { cell.value = { text: String(v), hyperlink: url }; cell.font = { color: { argb: "FF1F4FD1" }, underline: true }; }
+    else cell.value = v;
+  });
+}
+
+function formatColumns(ws: ExcelJS.Worksheet, cols: OutColumn[], from: number) {
+  cols.forEach((c, i) => {
+    const col = ws.getColumn(from + i);
+    col.width = Math.max(col.width ?? 0, Math.max(12, Math.min(40, c.label.length + 4)));
+    const f = fmtOf(c.format);
+    if (f && (isNum(c.format) || c.format === "date")) col.numFmt = f;
+  });
+}
+
+/**
+ * Grouped (and split-into-columns) table. With record columns, each lowest group lists its records (the report's
+ * columns, plus each record's own values) followed by a "{group} subtotal" row, like the web page; without columns,
+ * one row per group. Parent labels repeat on every row (no merges), so Excel filters and sorts work.
+ */
 function groupedBlock(ws: ExcelJS.Worksheet, r: Ok, start: number) {
   const levels = r.groupLabels.length || 1;
+  const rc = r.groups.length ? r.columns : []; // records listed under their group
   const vcols = valueCols(r);
   const pivotKeys = r.pivot ? [...r.pivot.columns.map((c) => c.key), "__total"] : [];
   const cellsOf = (g: { values: ValueCells; cells?: Record<string, ValueCells>; count: number }): unknown[] => {
     if (!r.pivot) return vcols.map((c) => c.get(g.values, g.count));
     return pivotKeys.flatMap((k) => r.values.map((v) => (k === "__total" ? g.values[v.id] : g.cells?.[k]?.[v.id]) ?? null));
   };
+  const recordValues = (rec: Record<string, unknown>): unknown[] => {
+    const own = (rec.__v ?? {}) as ValueCells;
+    if (!r.pivot) return vcols.map((c) => c.get(own, 1));
+    return pivotKeys.flatMap((k) => r.values.map((v) => (k === "__total" || rec.__p === k ? own[v.id] ?? null : null)));
+  };
   const labels = r.groupLabels.length ? r.groupLabels : [r.pivot?.label ?? ""];
-  headerRow(ws, start, [...labels, ...vcols.map((c) => c.header)]);
+  headerRow(ws, start, [...labels, ...rc.map((c) => c.label), ...vcols.map((c) => c.header)]);
   ws.views = [{ state: "frozen", ySplit: start, xSplit: levels }];
-  const first = levels + 1;
+  const first = levels + rc.length + 1;
+  formatColumns(ws, rc, levels + 1);
   vcols.forEach((c, i) => {
     const col = ws.getColumn(first + i);
     col.width = Math.max(12, Math.min(28, c.header.length + 2));
@@ -114,12 +146,17 @@ function groupedBlock(ws: ExcelJS.Worksheet, r: Ok, start: number) {
     if (f && isNum(c.format)) col.numFmt = f;
   });
   for (let i = 1; i <= levels; i++) ws.getColumn(i).width = Math.max(ws.getColumn(i).width ?? 0, 24);
+  const width = levels + rc.length + vcols.length;
+
+  const byLeaf = new Map<string, Record<string, unknown>[]>();
+  if (rc.length) for (const rec of r.rows) { const k = (rec.__g as string[] | undefined)?.join("\u0001") ?? ""; (byLeaf.get(k) ?? byLeaf.set(k, []).get(k)!).push(rec); }
 
   let row = start + 1;
   const dataStart = row;
-  const write = (path: string[], values: unknown[], kind: "data" | "subtotal" | "total", range?: [number, number]) => {
+  const write = (path: string[], values: unknown[], kind: "data" | "subtotal" | "total", range?: [number, number], rec?: Record<string, unknown>) => {
     const xr = ws.getRow(row);
     path.forEach((p, i) => (xr.getCell(i + 1).value = p));
+    if (rec) recordCells(xr, rc, rec, levels + 1);
     values.forEach((v, i) => {
       const c = vcols[i];
       const cell = xr.getCell(first + i);
@@ -130,22 +167,24 @@ function groupedBlock(ws: ExcelJS.Worksheet, r: Ok, start: number) {
     });
     if (kind !== "data") {
       xr.font = BOLD;
-      for (let i = 1; i <= levels + vcols.length; i++) xr.getCell(i).fill = kind === "total" ? TOTAL_FILL : SUBTOTAL_FILL;
+      for (let i = 1; i <= width; i++) xr.getCell(i).fill = kind === "total" ? TOTAL_FILL : SUBTOTAL_FILL;
     }
     row += 1;
   };
-  const walk = (gs: EngineGroup[], path: string[]) => {
+  const walk = (gs: EngineGroup[], path: string[], keys: string[]) => {
     for (const g of gs) {
-      if (!g.children.length) { write([...path, g.label], cellsOf(g), "data"); continue; }
+      const k = [...keys, g.key];
+      if (!g.children.length && !rc.length) { write([...path, g.label], cellsOf(g), "data"); continue; }
       const from = row;
-      walk(g.children, [...path, g.label]);
-      write([...path, `${g.label} subtotal`], cellsOf(g), "subtotal", [from, row - 1]);
+      if (g.children.length) walk(g.children, [...path, g.label], k);
+      else for (const rec of byLeaf.get(k.join("\u0001")) ?? []) write([...path, g.label], recordValues(rec), "data", undefined, rec);
+      write([...path, `${g.label} subtotal`], cellsOf(g), "subtotal", row > from ? [from, row - 1] : undefined);
     }
   };
-  if (r.groups.length) walk(r.groups, []);
+  if (r.groups.length) walk(r.groups, [], []);
   const dataEnd = row - 1;
   write(["Total"], cellsOf({ values: r.totals, cells: r.pivot?.totals, count: r.rowCount }), "total", dataEnd >= dataStart ? [dataStart, dataEnd] : undefined);
-  ws.autoFilter = { from: { row: start, column: 1 }, to: { row: start, column: levels + vcols.length } };
+  ws.autoFilter = { from: { row: start, column: 1 }, to: { row: start, column: width } };
 }
 
 /** Record list (the Report sheet of a list report, or the Detail sheet). */
@@ -153,24 +192,9 @@ function recordsBlock(ws: ExcelJS.Worksheet, r: Ok, start: number, withTotal: bo
   const cols: OutColumn[] = r.columns;
   headerRow(ws, start, cols.map((c) => c.label));
   ws.views = [{ state: "frozen", ySplit: start }];
-  cols.forEach((c, i) => {
-    const col = ws.getColumn(i + 1);
-    col.width = Math.max(ws.getColumn(i + 1).width ?? 0, Math.max(12, Math.min(40, c.label.length + 4)));
-    const f = fmtOf(c.format);
-    if (f && (isNum(c.format) || c.format === "date")) col.numFmt = f;
-  });
+  formatColumns(ws, cols, 1);
   let row = start + 1;
-  for (const rec of r.rows) {
-    const xr = ws.getRow(row);
-    cols.forEach((c, i) => {
-      const v = typed(c.format, rec[c.ref]);
-      const url = c.link ? recordUrl(c.link, rec[`${c.ref}__id`], c.ref.startsWith("job.") ? null : rec.__job) : null;
-      const cell = xr.getCell(i + 1);
-      if (url && v != null) { cell.value = { text: String(v), hyperlink: url }; cell.font = { color: { argb: "FF1F4FD1" }, underline: true }; }
-      else cell.value = v;
-    });
-    row += 1;
-  }
+  for (const rec of r.rows) { recordCells(ws.getRow(row), cols, rec, 1); row += 1; }
   if (withTotal && cols.some((c) => c.format === "money")) {
     const xr = ws.getRow(row);
     xr.getCell(1).value = "Total";

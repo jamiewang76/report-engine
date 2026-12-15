@@ -25,7 +25,7 @@ describe("field catalogs", () => {
     for (const ds of Object.values(DATASETS)) {
       const ids = ds.fields.map((f) => f.id);
       expect(new Set(ids).size, ds.id).toBe(ids.length);
-      expect(ds.fields.filter((f) => f.link).length, ds.id).toBe(1);
+      expect(ds.fields.filter((f) => f.link && !f.hidden).length, ds.id).toBe(1); // hidden fields (kept for saved reports) don't count
       expect(columnsFor(ds.fields)).toContain("id");
     }
   });
@@ -348,5 +348,22 @@ describe("template visibility and org scoping", () => {
     expect(canView({ ...shared, deleted_at: "2026-01-01T00:00:00Z" }, ann)).toBe(false);
     expect(canEdit({ ...shared, deleted_at: "2026-01-01T00:00:00Z" }, ann)).toBe(false);
     expect(canView({ ...shared, org_id: "" }, { orgId: "", userId: "ann" })).toBe(false);
+  });
+});
+
+describe("Job: Job # and Job Name as one field", () => {
+  it("shows both when the job has both, else whichever it has; links to the job; the separate fields stay valid but hidden", async () => {
+    const { jobLabel } = await import("./catalog");
+    expect(jobLabel("1042", "Smith Kitchen")).toBe("1042 - Smith Kitchen");
+    expect(jobLabel(null, "Smith Kitchen")).toBe("Smith Kitchen");
+    expect(jobLabel("  ", " Smith Kitchen ")).toBe("Smith Kitchen");
+    expect(jobLabel("1042", "")).toBe("1042");
+    expect(jobLabel(null, null)).toBeNull();
+    const wo = fieldMap(catalogFor("work_orders"));
+    expect(wo.get("job.job")).toMatchObject({ label: "Job", link: "job" });
+    expect(wo.get("job.job_number")?.hidden).toBe(true);
+    expect(fieldMap(catalogFor("jobs")).get("job")).toMatchObject({ label: "Job", link: "job" });
+    // a saved report that uses the separate fields still validates
+    expect(validateTemplate({ schemaVersion: 1, dataset: "work_orders", columns: [{ ref: "job.job_number" }, { ref: "job.name" }] }).ok).toBe(true);
   });
 });

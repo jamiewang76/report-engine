@@ -271,15 +271,25 @@ describe("B5: starter reports, rename, Excel export", () => {
     const ws = wb.getWorksheet("Report")!;
     expect([1, 2, 3, 4, 5].map((i) => ws.getCell(`A${i}`).value)).toEqual(["Invoices by status", "Totals by status", "Company: Company A", "Reporter: Ann", "Report date: Mar 31, 2026"]);
     expect(String(ws.getCell("A6").value)).toMatch(/^Filters: None \(all records\) · Data as of Mar 31, 2026/);
-    // find the table header row ("Status | Count | Sum of Amount | Average of Amount")
+    // the table: Status | the report's columns (Invoice, Amount) | Count | Sum | Average; each group lists its records, then a subtotal
     let head = 0;
     ws.eachRow((row, n) => { if (row.getCell(1).value === "Status") head = n; });
-    expect(ws.getRow(head).values).toEqual([undefined, "Status", "Count", "Sum of Amount", "Average of Amount"]);
-    expect(ws.getRow(head + 1).values).toEqual([undefined, "Paid", 1, 5.5, 5.5]); // typed numbers
-    const total = ws.getRow(head + 3);
+    expect(ws.getRow(head).values).toEqual([undefined, "Status", "Invoice", "Amount", "Count", "Sum of Amount", "Average of Amount"]);
+    const paid = ws.getRow(head + 1);
+    expect(paid.getCell(1).value).toBe("Paid");
+    expect(paid.getCell(2).value).toMatchObject({ text: "INV-2", hyperlink: expect.stringContaining("/crm/sales/invoices/i2") });
+    expect([3, 4, 5, 6].map((c) => paid.getCell(c).value)).toEqual([5.5, 1, 5.5, 5.5]); // typed; the record's own count and values
+    const paidSub = ws.getRow(head + 2);
+    expect(paidSub.getCell(1).value).toBe("Paid subtotal");
+    expect(paidSub.getCell(5).value).toMatchObject({ formula: `SUBTOTAL(9,E${head + 1}:E${head + 1})`, result: 5.5 });
+    expect(ws.getRow(head + 3).getCell(1).value).toBe("Sent");
+    expect(ws.getRow(head + 4).getCell(1).value).toBe("Sent subtotal");
+    const total = ws.getRow(head + 5);
     expect(total.getCell(1).value).toBe("Total");
-    expect(total.getCell(3).value).toMatchObject({ formula: `SUBTOTAL(9,C${head + 1}:C${head + 2})`, result: 15.5 });
-    expect(total.getCell(4).value).toBe(7.75); // an average isn't summed: computed for all rows
+    // SUBTOTAL skips the subtotal rows inside its range, so the grand total counts each record once
+    expect(total.getCell(4).value).toMatchObject({ formula: `SUBTOTAL(9,D${head + 1}:D${head + 4})`, result: 2 });
+    expect(total.getCell(5).value).toMatchObject({ formula: `SUBTOTAL(9,E${head + 1}:E${head + 4})`, result: 15.5 });
+    expect(total.getCell(6).value).toBe(7.75); // an average isn't summed: computed for all rows
     const detail = wb.getWorksheet("Detail")!;
     expect(detail.getRow(1).values).toEqual([undefined, "Invoice", "Amount"]);
     expect(detail.getCell("A3").value).toMatchObject({ text: "INV-2", hyperlink: expect.stringContaining("/crm/sales/invoices/i2") });

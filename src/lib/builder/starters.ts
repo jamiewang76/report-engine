@@ -33,7 +33,7 @@ export const STARTERS: Starter[] = [
     description: "Contract Total of jobs won this year, by owner and month won.",
     definition: {
       schemaVersion: SCHEMA_VERSION, dataset: "jobs",
-      columns: [{ ref: "job_number" }, { ref: "name" }, { ref: "account_name" }, { ref: "won_date" }, { ref: "contract_total" }],
+      columns: [{ ref: "job" }, { ref: "account_name" }, { ref: "won_date" }, { ref: "contract_total" }],
       filters: [{ field: "won_date", op: "preset", value: { preset: "this_year" }, ask: true }],
       groupBy: [{ field: "owner_name" }],
       pivot: { field: "won_date", bucket: "month" },

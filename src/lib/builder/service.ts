@@ -95,7 +95,7 @@ export async function getCatalog(d: Deps, s: Session | null): Promise<Reply> {
   const datasets = Object.values(DATASETS).map((ds) => ({
     id: ds.id, label: ds.label, available: ds.synced,
     fields: catalogFor(ds.id, custom).map((f) => ({
-      id: f.id, label: f.label, type: f.type, description: f.description ?? null, link: f.link ?? null,
+      id: f.id, label: f.label, type: f.type, description: f.description ?? null, link: f.link ?? null, hidden: !!f.hidden,
       filterable: CAPABILITIES[f.type].filterable, groupable: canGroup(f), pivotable: canPivot(f), aggregates: CAPABILITIES[f.type].aggregates,
     })),
   }));

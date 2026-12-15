@@ -93,7 +93,7 @@ export function withDateRange(def: Pick<Def, "filters">, index: number, field: s
 
 const emptyDef = (dataset: string, fields: CatalogField[]): Def => ({
   schemaVersion: 1, dataset,
-  columns: fields.filter((f) => !f.id.startsWith("job.")).slice(0, 4).map((f) => ({ ref: f.id })),
+  columns: fields.filter((f) => !f.id.startsWith("job.") && !f.hidden).slice(0, 4).map((f) => ({ ref: f.id })),
   filters: [], groupBy: [], values: [], rowFormulas: [], summaryFormulas: [], sort: [],
 });
 
@@ -430,7 +430,7 @@ const count = (n: number, noun: string) => `${n} ${noun}${n === 1 ? "" : "s"}`;
 function FieldSelect({ fields, value, onChange, filter, placeholder = "Choose a field…", allowNone }: {
   fields: CatalogField[]; value: string | undefined; onChange: (id: string) => void; filter?: (f: CatalogField) => boolean; placeholder?: string; allowNone?: string;
 }) {
-  const list = fields.filter((f) => !filter || filter(f));
+  const list = fields.filter((f) => (!f.hidden || f.id === value) && (!filter || filter(f)));
   const own = list.filter((f) => !f.id.startsWith("job."));
   const job = list.filter((f) => f.id.startsWith("job."));
   return (
@@ -484,7 +484,7 @@ function ColumnsStep({ def, fields, label, update }: { def: Def; fields: Catalog
   const [q, setQ] = useState("");
   const used = new Set(def.columns.map((c) => c.ref));
   const formulaFields = def.rowFormulas.map((r) => ({ id: r.id, label: `${r.label} (calculated)`, type: "number" } as CatalogField));
-  const all = [...fields, ...formulaFields];
+  const all = [...fields.filter((f) => !f.hidden || used.has(f.id)), ...formulaFields];
   const needle = q.trim().toLowerCase();
   const shown = needle ? all.filter((f) => f.label.toLowerCase().includes(needle)) : all;
   const full = def.columns.length >= LIMITS.columns;

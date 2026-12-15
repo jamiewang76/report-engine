@@ -36,6 +36,8 @@ export type Field = {
   description?: string;
   /** Percent stored as 0–100 in the CRM. Inside the builder every percent is a fraction (0.25 = 25%). */
   percentOf100?: boolean;
+  /** Replaced by a combined field (Job # + Job Name → Job): still valid in saved reports, not offered for new choices. */
+  hidden?: boolean;
   /** Fixed display order for a text field's values (groups and split-into-columns), e.g. aging buckets. */
   order?: string[];
 };
@@ -83,9 +85,18 @@ export const openBalance = (r: CacheRow) =>
 
 // ---------- datasets ----------
 
+/** "Job #  - Job Name", or whichever one the job has (many companies don't use job numbers). */
+export function jobLabel(number: unknown, name: unknown): string | null {
+  const n = number == null ? "" : String(number).trim();
+  const m = name == null ? "" : String(name).trim();
+  return n && m ? `${n} - ${m}` : n || m || null;
+}
+
 const JOB_FIELDS: Field[] = [
-  col("job_number", "Job #", "text", { link: "job" }),
-  col("name", "Job Name", "text"),
+  { id: "job", label: "Job", type: "text", link: "job", source: { columns: ["job_number", "name"], compute: (r) => jobLabel(r.job_number, r.name) },
+    description: "Job # and Job Name together, e.g. “1042 - Smith Kitchen”; just the name when the job has no number." },
+  col("job_number", "Job #", "text", { link: "job", hidden: true }),
+  col("name", "Job Name", "text", { hidden: true }),
   col("account_name", "Company", "text"),
   raw("contact_name", "Contact", "text", "primaryContact.name"),
   col("pipeline_name", "Pipeline", "text"),
@@ -279,7 +290,7 @@ export function catalogFor(dataset: DatasetId, customFields: readonly CustomFiel
   if (dataset === "jobs") return jobFields;
   return [
     ...ds.fields,
-    ...jobFields.map((f) => ({ ...f, id: `job.${f.id}`, label: `Job: ${f.label}`, link: f.link })),
+    ...jobFields.map((f) => ({ ...f, id: `job.${f.id}`, label: f.id === "job" ? "Job" : `Job: ${f.label}`, link: f.link })),
   ];
 }
 

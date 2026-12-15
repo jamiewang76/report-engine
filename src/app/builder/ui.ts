@@ -8,6 +8,8 @@ export type CatalogField = {
   id: string; label: string; type: "text" | "number" | "money" | "percent" | "date" | "boolean" | "tags";
   description: string | null; link: RecordLink | null;
   filterable: boolean; groupable: boolean; pivotable: boolean; aggregates: string[];
+  /** Replaced by a combined field: shown only where a saved report already uses it. */
+  hidden?: boolean;
 };
 export type CatalogDataset = { id: string; label: string; available: boolean; fields: CatalogField[] };
 export type Catalog = { datasets: CatalogDataset[]; comingSoon: string[] };

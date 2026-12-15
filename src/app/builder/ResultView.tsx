@@ -114,6 +114,8 @@ export default function ResultView({ result: r, rowNoun = { one: "record", many:
               {pivotCols.map((c) => <Fragment key={c.key}>{row.__p === c.key ? valueCells(row.__v as ValueCells) : vals.map((v) => <td key={v.id} style={td} />)}</Fragment>)}
               {valueCells(row.__v as ValueCells)}
             </>
+          ) : row.__v ? (
+            <>{countCol && <Val format="number" v={1} />}{valueCells(row.__v as ValueCells)}</>
           ) : <td style={td} colSpan={(countCol ? 1 : 0) + vals.length} />}
         </tr>,
       ));

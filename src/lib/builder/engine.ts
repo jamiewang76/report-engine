@@ -439,8 +439,8 @@ export function runTemplate(input: EngineInput): EngineResult {
     }
     if (columns.some((c) => c.link)) out.__job = rec.job?.id ?? (rec.row.deal_id as string | null | undefined) ?? null; // some CRM links need the job
     if (def.groupBy.length) out.__g = def.groupBy.map((g) => keyOf(rec, g.field, g.bucket).key); // the groups this record is in
-    if (def.groupBy.length && def.pivot) { // grouped + split into columns: the record sits in one column, with its own values
-      out.__p = keyOf(rec, def.pivot.field, def.pivot.bucket).key;
+    if (def.groupBy.length) { // listed under its group (page and Excel): its own values, and its column when split
+      if (def.pivot) out.__p = keyOf(rec, def.pivot.field, def.pivot.bucket).key;
       out.__v = valuesFor([rec]);
     }
     return out;
