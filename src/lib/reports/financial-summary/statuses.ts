@@ -3,22 +3,23 @@
  * customize order statuses via /api/OrderStatuses), so values are matched case- and punctuation-insensitively
  * ("Partially Paid" = "partially_paid" = "PartiallyPaid").
  *
- * PROVISIONAL until checked against the real values cached for the test org (see the review notes). Any status not
+ * Checked against the statuses cached for the test org (2026-12-15: Billed, Partial Paid, PO Paid/Viewed/Partially Paid,
+ * WO Sent/Viewed added; invoice "Deposit" still open). Any status not
  * listed is NOT counted, and is reported in the Notes so it can be mapped instead of silently dropped.
  */
 
 export const norm = (s: string | null | undefined) => (s ?? "").toLowerCase().replace(/[^a-z]/g, "");
 
 /** Invoices counted as invoiced: approved and later (matches the CRM WIP report: an invoice must be approved). */
-export const INVOICE_COUNTED = ["Approved", "Sent", "Viewed", "Partially Paid", "Paid", "Overdue"];
+export const INVOICE_COUNTED = ["Approved", "Sent", "Viewed", "Billed", "Partial Paid", "Partially Paid", "Paid", "Overdue"];
 export const INVOICE_EXCLUDED = ["Draft", "Pending Approval", "Awaiting Approval", "Void", "Voided", "Declined", "Rejected", "Deleted", "Cancelled", "Canceled"];
 
 /** POs counted as committed: approved/issued and later. */
-export const PO_COUNTED = ["Approved", "Issued", "Sent", "Ordered", "Partially Received", "Received", "Billed", "Partially Billed", "Closed", "Completed"];
+export const PO_COUNTED = ["Approved", "Issued", "Sent", "Viewed", "Ordered", "Partially Received", "Received", "Billed", "Partially Billed", "Partially Paid", "Paid", "Closed", "Completed"];
 export const PO_EXCLUDED = ["Draft", "Pending Approval", "Awaiting Approval", "Cancelled", "Canceled", "Void", "Voided", "Declined", "Rejected", "Deleted"];
 
 /** WOs counted as committed: approved and later. */
-export const WO_COUNTED = ["Approved", "Signed", "Scheduled", "In Progress", "Started", "Completed", "Complete", "Closed", "Invoiced", "Billed"];
+export const WO_COUNTED = ["Approved", "Sent", "Viewed", "Signed", "Scheduled", "In Progress", "Started", "Completed", "Complete", "Closed", "Invoiced", "Billed"];
 export const WO_EXCLUDED = ["Draft", "Pending", "Pending Approval", "Awaiting Approval", "Declined", "Rejected", "Cancelled", "Canceled", "Void", "Voided", "Deleted"];
 
 const set = (xs: string[]) => new Set(xs.map(norm));

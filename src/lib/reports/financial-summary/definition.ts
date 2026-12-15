@@ -58,7 +58,7 @@ export const definition: ReportDefinition = {
   name: "Monthly Financial Summary",
   description: "Invoiced revenue and sales tax charged by month and year, with committed material and labor cost from purchase orders and work orders.",
   status: "live",
-  version: "1",
+  version: "2", // 2: status mapping (invoices Billed/Partial Paid; POs Paid/Viewed/Partially Paid; WOs Sent/Viewed counted)
   requestedBy: ["M&P Flooring"],
   dataSources: {
     tables: ["invoices", "deals", "purchase_orders", "work_orders"],
