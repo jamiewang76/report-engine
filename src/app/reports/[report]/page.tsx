@@ -92,7 +92,7 @@ export default async function ReportPage({ params, searchParams }: { params: Pro
       view={{ ...view, sort: view.sort ?? defaultSort }}
       filterContext={run.filterContext}
       preview={!!access.preview}
-      refresh={<RefreshButton running={run.sync.running} />}
+      refresh={<RefreshButton status={run.sync} />}
     />,
   );
 }

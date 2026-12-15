@@ -174,6 +174,8 @@ async function syncDeals(crm: CrmClient, orgId: string, since: string | null) {
     synced_at: now(),
   }));
   await upsertAll(orgId, "deals", rows);
+  // A full pass (no UpdatedStart) lists every deal, so deals deleted in the CRM are removed too.
+  if (since == null) return { listed: list.length, removed: await pruneMissing(orgId, "deals", list.map((d) => d.id)) };
   return rows.length;
 }
 
@@ -221,29 +223,82 @@ async function syncOrders(crm: CrmClient, orgId: string, path: string, table: Ca
 /** Cache tables that are synced on demand (only when an org's reports need them). Deals and invoices always sync. */
 export const OPTIONAL_TABLES = ["purchase_orders", "work_orders"] as const;
 
+/** Datasets in sync order. A resumed sync skips the ones an earlier attempt finished. */
+export const DATASETS = ["deals", "invoices", ...OPTIONAL_TABLES] as const;
+export type Dataset = (typeof DATASETS)[number];
+
 /**
- * `full`: ignore the last successful run and fetch every deal (first sync into an empty cache, e.g. after the
- * Supabase → Appwrite copy, which copies sync_runs but not the cached CRM data).
+ * Where an org sync stands, saved after every dataset so a run cut off by a time limit resumes at the next dataset
+ * (A6, src/lib/syncJobs.ts). `since` is the deal cursor the attempt started with (null = every deal); `cursorAt` is when
+ * the deal list was requested, i.e. where the next incremental sync starts once this one completes.
  */
-export async function syncOrg(orgId: string, opts: { tables?: Iterable<string>; full?: boolean } = {}) {
+export type SyncProgress = { since: string | null; cursorAt: string | null; done: Dataset[]; counts: Record<string, unknown>; savedAt: string };
+
+/** The deal cursor is taken a few minutes early: re-reading a few deals is harmless, missing one is not (clock skew). */
+const CURSOR_MARGIN_MS = 5 * 60_000;
+
+export type SyncSteps = {
+  tables?: Iterable<string>;
+  /** Ignore the last successful run and fetch every deal (first sync, weekly full pass); also prunes deleted deals. */
+  full?: boolean;
+  /** Continue an earlier attempt (its saved progress). */
+  resume?: SyncProgress | null;
+  /** Epoch ms: no new dataset starts after this; the run ends "partial" and can be resumed. */
+  deadline?: number;
+  /** Called after each finished dataset (persist it to resume later). */
+  onProgress?: (p: SyncProgress) => Promise<void>;
+};
+
+/**
+ * Sync one org, dataset by dataset. Returns "partial" if the deadline stopped it before every dataset was done.
+ * One sync_runs row per call: ok / partial / error.
+ */
+export async function syncOrgSteps(orgId: string, opts: SyncSteps = {}): Promise<{ status: "ok" | "partial"; counts: Record<string, unknown>; progress: SyncProgress }> {
   const tables = new Set(opts.tables ?? []);
-  let since = opts.full ? null : await store().syncRuns.lastOkStartedAt(orgId);
-  // An empty deal cache with an earlier successful run (e.g. sync history copied from Supabase, cache data not) must
-  // fetch every deal, not only those updated since.
-  if (since && !(await store().cache(orgId).selectAll<{ id: string }>("deals", "id")).length) since = null;
+  const wanted = DATASETS.filter((d) => d === "deals" || d === "invoices" || tables.has(d));
+  let since: string | null;
+  if (opts.resume) since = opts.resume.since;
+  else {
+    since = opts.full ? null : await store().syncRuns.lastOkStartedAt(orgId);
+    // An empty deal cache with an earlier successful run (e.g. sync history copied from Supabase, cache data not) must
+    // fetch every deal, not only those updated since.
+    if (since && !(await store().cache(orgId).selectAll<{ id: string }>("deals", "id")).length) since = null;
+  }
+  const progress: SyncProgress = opts.resume
+    ? { ...opts.resume, done: [...opts.resume.done], counts: { ...opts.resume.counts } }
+    : { since, cursorAt: null, done: [], counts: {}, savedAt: new Date().toISOString() };
   const runId = await store().syncRuns.start(orgId);
   try {
     const crm = await clientForOrg(orgId);
-    const counts: Record<string, unknown> = {};
-    counts.deals = await syncDeals(crm, orgId, since);
-    counts.invoices = await syncInvoices(crm, orgId);
-    if (tables.has("purchase_orders")) counts.purchase_orders = await syncOrders(crm, orgId, "/api/PurchaseOrders", "purchase_orders", purchaseOrderRow);
-    if (tables.has("work_orders")) counts.work_orders = await syncOrders(crm, orgId, "/api/WorkOrders", "work_orders", workOrderRow);
-    await store().syncRuns.finish(runId, { status: "ok", counts });
-    return counts;
+    for (const d of wanted) {
+      if (progress.done.includes(d)) continue;
+      if (opts.deadline != null && Date.now() >= opts.deadline) {
+        await store().syncRuns.finish(runId, { status: "partial", counts: progress.counts, cursorAt: progress.cursorAt });
+        return { status: "partial", counts: progress.counts, progress };
+      }
+      if (d === "deals") {
+        progress.cursorAt = new Date(Date.now() - CURSOR_MARGIN_MS).toISOString();
+        progress.counts.deals = await syncDeals(crm, orgId, since);
+      } else if (d === "invoices") progress.counts.invoices = await syncInvoices(crm, orgId);
+      else if (d === "purchase_orders") progress.counts.purchase_orders = await syncOrders(crm, orgId, "/api/PurchaseOrders", "purchase_orders", purchaseOrderRow);
+      else progress.counts.work_orders = await syncOrders(crm, orgId, "/api/WorkOrders", "work_orders", workOrderRow);
+      progress.done.push(d);
+      progress.savedAt = new Date().toISOString();
+      await opts.onProgress?.(progress);
+    }
+    await store().syncRuns.finish(runId, { status: "ok", counts: progress.counts, cursorAt: progress.cursorAt });
+    return { status: "ok", counts: progress.counts, progress };
   } catch (e) {
     // Record the failure, but never let a failed bookkeeping write hide the sync error itself.
     await store().syncRuns.finish(runId, { status: "error", error: String(e) }).catch((w) => console.error("[sync] could not record error", orgId, w));
     throw e;
   }
+}
+
+/**
+ * Sync one org in one go (Vercel route, scripts). `full`: fetch every deal (first sync into an empty cache, e.g. after
+ * the Supabase → Appwrite copy, which copies sync_runs but not the cached CRM data).
+ */
+export async function syncOrg(orgId: string, opts: { tables?: Iterable<string>; full?: boolean } = {}) {
+  return (await syncOrgSteps(orgId, opts)).counts;
 }

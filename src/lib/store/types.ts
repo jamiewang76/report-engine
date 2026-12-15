@@ -49,7 +49,32 @@ export interface SyncRunsRepo {
   /** True if any run started at or after `since` (manual-refresh rate limit). */
   startedSince(orgId: string, since: Date): Promise<boolean>;
   start(orgId: string): Promise<number>;
-  finish(id: number, result: { status: "ok"; counts: Record<string, unknown> } | { status: "error"; error: string }): Promise<void>;
+  /**
+   * ok: complete. partial: stopped at the time limit, the next run resumes it (not an error for the UI). error: failed.
+   * cursorAt (Postgres only): when this run's deal list was requested; the next incremental sync starts there.
+   */
+  finish(id: number, result: SyncRunResult): Promise<void>;
+}
+
+export type SyncRunResult =
+  | { status: "ok"; counts: Record<string, unknown>; cursorAt?: string | null }
+  | { status: "partial"; counts: Record<string, unknown>; cursorAt?: string | null }
+  | { status: "error"; error: string };
+
+/** A6 sync jobs on Appwrite Functions: per-org lock, resume cursors, stale-run cleanup (Postgres store only). */
+export interface SyncJobsRepo {
+  /**
+   * Take (or, for the same holder, extend) the org's lock for ttlMs; false if another holder has an unexpired lock.
+   * An expired lock is taken over.
+   */
+  tryLock(orgId: string, holder: string, ttlMs: number): Promise<boolean>;
+  /** Release the lock if this holder still has it. */
+  unlock(orgId: string, holder: string): Promise<void>;
+  getState<T>(key: string): Promise<T | null>;
+  setState(key: string, value: unknown): Promise<void>;
+  deleteState(key: string): Promise<void>;
+  /** Close runs still "running" that started before `before` (their function was killed) as error "timed out". */
+  closeStaleRuns(before: Date): Promise<number>;
 }
 
 export type ConnectionRow = {
@@ -175,6 +200,7 @@ export interface Store extends AccessStore {
   readonly kind: "supabase" | "postgres";
   cache(orgId: string): CacheRepo;
   syncRuns: SyncRunsRepo;
+  syncJobs: SyncJobsRepo;
   connections: ConnectionsRepo;
   events: EventsRepo;
   orgs: OrgsRepo;

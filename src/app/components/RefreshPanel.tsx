@@ -1,41 +1,20 @@
 "use client";
-import { p } from "@/lib/basePath";
-
-import { useRouter } from "next/navigation";
 import { useEffect, useState } from "react";
 import type { DataStatus } from "@/lib/orgs";
 import { Icon } from "./icons";
+import { useSync } from "./useSync";
 
 /** Shows when the org's data was last refreshed. Only syncs when the button is clicked — never on page load. */
 export default function RefreshPanel({ status }: { status: DataStatus }) {
-  const router = useRouter();
-  const [busy, setBusy] = useState(false);
-  const [message, setMessage] = useState<{ text: string; error: boolean } | null>(
-    status.lastError ? { text: status.lastError, error: true } : null,
-  );
+  const { busy, start: refresh, message: syncMessage } = useSync(status, { done: "Synced.", failed: "Sync failed." });
+  const message = syncMessage ?? (status.lastError ? { text: status.lastError, error: true } : null);
   // Format in the viewer's own timezone (after mount, so server and client HTML match).
   const [when, setWhen] = useState<string | null>(null);
   useEffect(() => {
     setWhen(status.lastRefreshedAt ? new Date(status.lastRefreshedAt).toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" }) : null);
   }, [status.lastRefreshedAt]);
 
-  async function refresh() {
-    setBusy(true);
-    setMessage(null);
-    try {
-      const res = await fetch(p("/api/sync"), { method: "POST" });
-      const body = await res.json().catch(() => ({}));
-      if (!res.ok) setMessage({ text: body.error ?? "Sync failed.", error: true });
-      else setMessage({ text: "Synced.", error: false });
-      router.refresh();
-    } catch {
-      setMessage({ text: "Sync failed. Check your connection and try again.", error: true });
-    } finally {
-      setBusy(false);
-    }
-  }
-
-  const running = busy || status.running;
+  const running = busy;
   return (
     <div style={{ display: "flex", alignItems: "center", gap: 14, flexWrap: "wrap", background: "#f9fafb", border: "1px solid #eaecf0", borderRadius: 12, padding: "10px 14px" }}>
       <span style={{ width: 36, height: 36, borderRadius: 10, background: "#eef2ff", color: "#1f4fd1", display: "inline-flex", alignItems: "center", justifyContent: "center", flex: "none" }}><Icon name="sync" /></span>

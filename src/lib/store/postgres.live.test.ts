@@ -136,6 +136,52 @@ describe.skipIf(!URL)("postgres store (live, rolled back)", () => {
     expect(await s.syncRuns.latest(B)).toBeNull();
   });
 
+  // ---------- A6 sync jobs (0010) ----------
+
+  it("sync_runs: partial runs and cursor_at (the next incremental sync starts at the cursor, not the run's start)", async () => {
+    const id = await s.syncRuns.start(B);
+    await s.syncRuns.finish(id, { status: "partial", counts: { deals: 1 }, cursorAt: "2026-01-01T00:00:00.000Z" });
+    expect(await s.syncRuns.latest(B)).toMatchObject({ status: "partial", error: null });
+    expect(await s.syncRuns.lastOkStartedAt(B)).toBeNull(); // partial isn't ok
+    const id2 = await s.syncRuns.start(B);
+    await s.syncRuns.finish(id2, { status: "ok", counts: {}, cursorAt: "2026-01-01T00:00:00.000Z" });
+    expect(await s.syncRuns.lastOkStartedAt(B)).toBe("2026-01-01T00:00:00+00:00");
+  });
+
+  it("sync locks: one holder per org; same holder extends; an expired lock is taken over; unlock only by the holder", async () => {
+    // now() is fixed for the one test transaction, so "expired" is simulated with a negative ttl.
+    expect(await s.syncJobs.tryLock(A, "h1", 60_000)).toBe(true);
+    expect(await s.syncJobs.tryLock(A, "h2", 60_000)).toBe(false);
+    expect(await s.syncJobs.tryLock(B, "h2", 60_000)).toBe(true); // other org: independent
+    expect(await s.syncJobs.tryLock(A, "h1", 60_000)).toBe(true); // extend
+    await s.syncJobs.unlock(A, "h2"); // not the holder: no effect
+    expect(await s.syncJobs.tryLock(A, "h2", 60_000)).toBe(false);
+    await s.syncJobs.unlock(A, "h1");
+    expect(await s.syncJobs.tryLock(A, "h2", -1_000)).toBe(true); // held, but already expired
+    expect(await s.syncJobs.tryLock(A, "h3", 60_000)).toBe(true); // taken over
+    expect(await s.syncJobs.tryLock(A, "h2", 60_000)).toBe(false);
+    await expect(s.syncJobs.tryLock("", "h", 1)).rejects.toThrow("orgId required");
+  });
+
+  it("sync state: get/set/delete JSON values", async () => {
+    const key = `org:${A}`;
+    expect(await s.syncJobs.getState(key)).toBeNull();
+    await s.syncJobs.setState(key, { done: ["deals"], since: null });
+    await s.syncJobs.setState(key, { done: ["deals", "invoices"], since: null });
+    expect(await s.syncJobs.getState(key)).toEqual({ done: ["deals", "invoices"], since: null });
+    await s.syncJobs.deleteState(key);
+    expect(await s.syncJobs.getState(key)).toBeNull();
+  });
+
+  it("closeStaleRuns closes 'running' rows started before the cutoff as timed out", async () => {
+    const id = await s.syncRuns.start("__re_test_org_c__");
+    const started = (await s.syncRuns.latest("__re_test_org_c__"))!.started_at;
+    await s.syncJobs.closeStaleRuns(new Date(Date.parse(started) - 1000));
+    expect(await s.syncRuns.latest("__re_test_org_c__")).toMatchObject({ id, status: "running" });
+    expect(await s.syncJobs.closeStaleRuns(new Date(Date.parse(started) + 1000))).toBeGreaterThanOrEqual(1);
+    expect(await s.syncRuns.latest("__re_test_org_c__")).toMatchObject({ id, status: "error", error: "timed out" });
+  });
+
   // ---------- connections ----------
 
   it("connections: sign-in upsert keeps user_orgs; find, update, active lookups", async () => {

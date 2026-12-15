@@ -16,7 +16,8 @@
     "db:verify": "tsx --env-file-if-exists=.env.local scripts/db-verify.ts",
     "test:store": "node --env-file-if-exists=.env.local node_modules/vitest/vitest.mjs run src/lib/store/",
     "migrate:supabase-to-appwrite": "tsx --env-file-if-exists=.env.local --tsconfig scripts/tsconfig.json scripts/migrate-supabase-to-appwrite.ts",
-    "appwrite:deploy": "tsx --env-file-if-exists=.env.local scripts/deploy-site.ts"
+    "appwrite:deploy": "tsx --env-file-if-exists=.env.local scripts/deploy-site.ts",
+    "appwrite:deploy-sync": "tsx --env-file-if-exists=.env.local scripts/deploy-sync-function.ts"
   },
   "dependencies": {
     "@supabase/supabase-js": "^2.45.0",
@@ -34,6 +35,7 @@
     "@types/pg": "^8.23.1",
     "@types/react": "^19.0.0",
     "@types/react-dom": "^19.0.0",
+    "esbuild": "0.28.2",
     "tsx": "^4.19.0",
     "typescript": "^5.6.0",
     "vitest": "^2.1.0"

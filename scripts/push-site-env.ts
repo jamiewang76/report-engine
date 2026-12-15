@@ -23,6 +23,8 @@ const VARS: { key: string; secret: boolean; generate?: boolean; fixed?: string; 
   { key: "ID4_CLIENT_SECRET", secret: true, source: "id4 admin: the report-engine client's secret (or issue a new one there)" },
   { key: "ID4_SCOPES", secret: false, source: "optional" },
   { key: "CRM_API_BASE", secret: false, source: "crm11api base URL" },
+  { key: "APPWRITE_FN_SYNC_ORG", secret: false, fixed: "re-sync", source: "A6: Sync CRM data runs in this Appwrite Function" },
+  { key: "APPWRITE_EXEC_KEY", secret: true, source: "A6: Appwrite console > Overview > API keys > a key with ONLY the execution.write scope (e.g. report-engine-site-exec)" },
   { key: "SUPABASE_URL", secret: false, source: "Supabase dashboard > Project settings > API" },
   { key: "SUPABASE_SERVICE_ROLE_KEY", secret: true, source: "Supabase dashboard > Project settings > API keys" },
 ];

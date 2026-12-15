@@ -3,7 +3,7 @@ import type { CrmOrg } from "@/lib/crm/orgs";
 import {
   AlreadyAssignedError,
   type ActivityFilters, type ActivityRow, type Assignment, type CacheRepo, type CacheTable, type ConnectionsRepo,
-  type EventsRepo, type OrgOverview, type OrgsRepo, type OrgUser, type Store, type SyncRun, type SyncRunsRepo,
+  type EventsRepo, type OrgOverview, type OrgsRepo, type OrgUser, type Store, type SyncJobsRepo, type SyncRun, type SyncRunsRepo,
   type TemplateRow, type TemplatesRepo, type CacheCondition,
 } from "./types";
 
@@ -179,8 +179,9 @@ export function createPostgresStore(tx: Executor, opts: PostgresStoreOptions = {
   const syncRuns: SyncRunsRepo = {
     async lastOkStartedAt(orgId) {
       requireOrg(orgId);
-      const r = await one<{ started_at: string }>(orgId, "select started_at from sync_runs where org_id = $1 and status = 'ok' order by started_at desc limit 1", [orgId]);
-      return r?.started_at ?? null;
+      // cursor_at (A6): a resumed run reuses a deal fetch from before its own start.
+      const r = await one<{ since: string }>(orgId, "select coalesce(cursor_at, started_at) as since from sync_runs where org_id = $1 and status = 'ok' order by started_at desc limit 1", [orgId]);
+      return r?.since ?? null;
     },
     async lastOkFinishedAt(orgId) {
       requireOrg(orgId);
@@ -202,8 +203,38 @@ export function createPostgresStore(tx: Executor, opts: PostgresStoreOptions = {
       return r!.id;
     },
     async finish(id, r) {
-      if (r.status === "ok") await all(null, "update sync_runs set status = 'ok', finished_at = now(), counts = $2 where id = $1", [id, param(r.counts)]);
-      else await all(null, "update sync_runs set status = 'error', finished_at = now(), error = $2 where id = $1", [id, r.error]);
+      if (r.status === "error") await all(null, "update sync_runs set status = 'error', finished_at = now(), error = $2 where id = $1", [id, r.error]);
+      else await all(null, "update sync_runs set status = $2, finished_at = now(), counts = $3, cursor_at = $4 where id = $1", [id, r.status, param(r.counts), r.cursorAt ?? null]);
+    },
+  };
+
+  const syncJobs: SyncJobsRepo = {
+    async tryLock(orgId, holder, ttlMs) {
+      requireOrg(orgId);
+      // One statement: insert, take over an expired lock, or extend our own. No row back = someone else holds it.
+      const r = await all(null,
+        `insert into sync_locks (org_id, holder, locked_at, expires_at) values ($1, $2, now(), now() + $3 * interval '1 millisecond')
+         on conflict (org_id) do update set holder = excluded.holder, locked_at = excluded.locked_at, expires_at = excluded.expires_at
+         where sync_locks.expires_at < now() or sync_locks.holder = excluded.holder
+         returning org_id`, [orgId, holder, Math.round(ttlMs)]);
+      return r.length === 1;
+    },
+    async unlock(orgId, holder) {
+      await all(null, "delete from sync_locks where org_id = $1 and holder = $2", [requireOrg(orgId), holder]);
+    },
+    async getState<T>(key: string) {
+      const r = await one<{ value: T }>(null, "select value from sync_state where key = $1", [key]);
+      return r?.value ?? null;
+    },
+    async setState(key, value) {
+      await all(null, "insert into sync_state (key, value, updated_at) values ($1, $2, now()) on conflict (key) do update set value = excluded.value, updated_at = now()", [key, param(value)]);
+    },
+    async deleteState(key) {
+      await all(null, "delete from sync_state where key = $1", [key]);
+    },
+    async closeStaleRuns(before) {
+      const r = await all(null, "update sync_runs set status = 'error', finished_at = now(), error = 'timed out' where status = 'running' and started_at < $1 returning id", [before.toISOString()]);
+      return r.length;
     },
   };
 
@@ -417,6 +448,7 @@ export function createPostgresStore(tx: Executor, opts: PostgresStoreOptions = {
     kind: "postgres",
     cache,
     syncRuns,
+    syncJobs,
     connections,
     events,
     orgs,

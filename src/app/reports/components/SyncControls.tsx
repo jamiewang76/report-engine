@@ -3,27 +3,12 @@ import { p } from "@/lib/basePath";
 
 import { useRouter } from "next/navigation";
 import { useEffect, useRef, useState } from "react";
+import type { DataStatus } from "@/lib/orgs";
+import { useSync } from "@/app/components/useSync";
 
-/** Header "Refresh" button: runs a sync for the org (rate-limited server-side), then re-renders the report. */
-export function RefreshButton({ running }: { running: boolean }) {
-  const router = useRouter();
-  const [busy, setBusy] = useState(false);
-  const [msg, setMsg] = useState<{ text: string; error: boolean } | null>(null);
-  async function refresh() {
-    setBusy(true);
-    setMsg(null);
-    try {
-      const res = await fetch(p("/api/sync"), { method: "POST" });
-      const body = await res.json().catch(() => ({}));
-      setMsg(res.ok ? { text: "Data refreshed.", error: false } : { text: body.error ?? "Refresh failed.", error: true });
-      router.refresh();
-    } catch {
-      setMsg({ text: "Refresh failed. Check your connection and try again.", error: true });
-    } finally {
-      setBusy(false);
-    }
-  }
-  const disabled = busy || running;
+/** Header "Refresh" button: syncs the org (rate-limited server-side; in the background on the Appwrite Site), then re-renders the report. */
+export function RefreshButton({ status }: { status: DataStatus }) {
+  const { busy: disabled, start: refresh, message: msg } = useSync(status, { done: "Data refreshed.", failed: "Refresh failed." });
   return (
     <span style={{ display: "inline-flex", gap: 8, alignItems: "center" }}>
       <button type="button" onClick={refresh} disabled={disabled} style={{ padding: "5px 12px", borderRadius: 8, border: "1px solid #d0d5dd", background: "#fff", cursor: disabled ? "default" : "pointer", fontSize: 13, color: disabled ? "#98a2b3" : "#1a1a1a" }}>

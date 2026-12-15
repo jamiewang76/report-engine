@@ -1,4 +1,3 @@
-import crypto from "node:crypto";
 import { SignJWT, jwtVerify } from "jose";
 import { cookies } from "next/headers";
 import { env } from "@/lib/env";
@@ -44,17 +43,5 @@ export async function clearSession() {
   (await cookies()).delete({ name: COOKIE, path: COOKIE_ROOT });
 }
 
-/** AES-256-GCM for refresh tokens stored in Supabase. */
-export function encrypt(plain: string): string {
-  const iv = crypto.randomBytes(12);
-  const cipher = crypto.createCipheriv("aes-256-gcm", Buffer.from(env.tokenKey, "base64"), iv);
-  const enc = Buffer.concat([cipher.update(plain, "utf8"), cipher.final()]);
-  return [iv, cipher.getAuthTag(), enc].map((b) => b.toString("base64url")).join(".");
-}
-
-export function decrypt(blob: string): string {
-  const [iv, tag, enc] = blob.split(".").map((s) => Buffer.from(s, "base64url"));
-  const d = crypto.createDecipheriv("aes-256-gcm", Buffer.from(env.tokenKey, "base64"), iv);
-  d.setAuthTag(tag);
-  return Buffer.concat([d.update(enc), d.final()]).toString("utf8");
-}
+/** Refresh-token encryption lives in tokenCrypto.ts (no next/headers there); re-exported for existing imports. */
+export { encrypt, decrypt } from "./tokenCrypto";

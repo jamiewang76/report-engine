@@ -1,5 +1,5 @@
 import { store } from "@/lib/store";
-import { encrypt, decrypt } from "@/lib/auth/session";
+import { encrypt, decrypt } from "@/lib/auth/tokenCrypto";
 import { refreshTokens, type TokenSet } from "@/lib/auth/id4";
 import { CrmClient } from "./client";
 import { switchOrgToken, type CrmOrg } from "./orgs";

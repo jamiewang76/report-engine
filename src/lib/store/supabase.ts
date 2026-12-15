@@ -3,7 +3,7 @@ import type { CrmOrg } from "@/lib/crm/orgs";
 import {
   AlreadyAssignedError,
   type ActivityFilters, type ActivityRow, type Assignment, type CacheRepo, type CacheTable, type ConnectionsRepo,
-  type EventsRepo, type OrgOverview, type TemplatesRepo, type OrgsRepo, type OrgUser, type Store, type SyncRun, type SyncRunsRepo,
+  type EventsRepo, type OrgOverview, type TemplatesRepo, type OrgsRepo, type OrgUser, type Store, type SyncJobsRepo, type SyncRun, type SyncRunsRepo,
 } from "./types";
 
 /**
@@ -91,9 +91,10 @@ const syncRuns: SyncRunsRepo = {
     return data!.id as number;
   },
   async finish(id, r) {
-    const patch = r.status === "ok"
-      ? { status: "ok", finished_at: new Date().toISOString(), counts: r.counts }
-      : { status: "error", finished_at: new Date().toISOString(), error: r.error };
+    // cursor_at exists only on Appwrite Postgres (A6); Supabase never resumes a run, so started_at is its cursor.
+    const patch = r.status === "error"
+      ? { status: "error", finished_at: new Date().toISOString(), error: r.error }
+      : { status: r.status, finished_at: new Date().toISOString(), counts: r.counts };
     must(await db().from("sync_runs").update(patch).eq("id", id));
   },
 };
@@ -268,6 +269,20 @@ const orgs: OrgsRepo = {
   },
 };
 
+// ---------- sync jobs (locks, resume cursors): Appwrite Functions only ----------
+
+const noJobs = (): never => {
+  throw new Error("Sync jobs (locks, resume cursors) need STORE=postgres (sync_locks/sync_state exist only on Appwrite PostgreSQL)");
+};
+const syncJobs: SyncJobsRepo = {
+  tryLock: async () => noJobs(),
+  unlock: async () => noJobs(),
+  getState: async () => noJobs(),
+  setState: async () => noJobs(),
+  deleteState: async () => noJobs(),
+  closeStaleRuns: async () => noJobs(),
+};
+
 // ---------- report_templates: not on Supabase ----------
 
 const notOnSupabase = async (): Promise<never> => {
@@ -284,6 +299,7 @@ export const supabaseStore: Store = {
   kind: "supabase",
   cache,
   syncRuns,
+  syncJobs,
   connections,
   events,
   orgs,
