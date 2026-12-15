@@ -382,12 +382,16 @@ describe.skipIf(!URL)("postgres store (live, rolled back)", () => {
   it("admin_template_overview (B6): counts per company across orgs, though report_templates is org-scoped", async () => {
     const def = { schemaVersion: 1, dataset: "invoices", columns: [{ ref: "number" }] };
     const base = { created_by_name: null, description: "", definition: def, schema_version: 1 };
+    const counts = async () => new Map((await s.templateOverview()).map((r) => [r.org_id, [r.live, r.private, r.deleted]]));
+    const before = await counts();
     await s.templates.create(A, { ...base, created_by: "ann", name: "a1", visibility: "org" });
     const p = await s.templates.create(A, { ...base, created_by: "ann", name: "a2", visibility: "private" });
     await s.templates.softDelete(A, "ann", p.id);
     await s.templates.create(B, { ...base, created_by: "bob", name: "b1", visibility: "org" });
-    const rows = (await s.templateOverview()).filter((r) => r.org_id === A || r.org_id === B).sort((x, y) => x.org_id.localeCompare(y.org_id));
-    expect(rows.map((r) => [r.org_id, r.live, r.private, r.deleted])).toEqual([[A, 1, 0, 1], [B, 1, 0, 0]]);
+    const after = await counts();
+    const delta = (org: string) => after.get(org)!.map((n, i) => n - (before.get(org)?.[i] ?? 0));
+    expect(delta(A)).toEqual([1, 0, 1]); // one shared added; one private added then deleted
+    expect(delta(B)).toEqual([1, 0, 0]);
     await expect(raw(null, (q) => q("select name from admin_template_overview"))).rejects.toThrow(/column "name" does not exist/); // counts only
   });
 

@@ -463,7 +463,7 @@ export function createPostgresStore(tx: Executor, opts: PostgresStoreOptions = {
       if (!UUID.test(id)) return null;
       const cols = (["name", "description", "definition", "schema_version", "audience", "status"] as const).filter((c) => patch[c] !== undefined);
       return one<MsReportRow>(null,
-        `update ms_reports set ${[...cols.map((c, i) => `${c} = ${i + 4}`), "updated_by = $2", "updated_by_name = $3", "updated_at = now()"].join(", ")}
+        `update ms_reports set ${[...cols.map((c, i) => `${c} = $${i + 4}`), "updated_by = $2", "updated_by_name = $3", "updated_at = now()"].join(", ")}
          where id = $1 and deleted_at is null returning *`,
         [id, by.userId, by.name, ...cols.map((c) => param(patch[c]))]);
     },
