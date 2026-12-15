@@ -1,9 +1,10 @@
 import { p } from "@/lib/basePath";
 import { requireSuperAdminPage } from "@/lib/admin/guard";
-import { activeAssignmentsWithOrgs, userLabels } from "@/lib/admin/data";
+import { activeAssignmentsWithOrgs, orgOverview, userLabels } from "@/lib/admin/data";
+import { REPORTS } from "@/lib/reports/registry";
 import { adminListMs, isMsId, msPublic } from "@/lib/builder/msReports";
 import { store } from "@/lib/store";
-import { AdminNav, Badge, Flash, button, card, fmt, muted, statusTone, table, td, th } from "../ui";
+import { AdminNav, Badge, Flash, button, card, fmt, input, muted, statusTone, table, td, th } from "../ui";
 import { Definition, datasetOf } from "../Definition";
 
 export const dynamic = "force-dynamic";
@@ -11,16 +12,17 @@ export const dynamic = "force-dynamic";
 type Ms = ReturnType<typeof msPublic>;
 
 /**
- * Admin → MeasureSquare reports (B6): Report Builder reports MeasureSquare builds once and gives to customers.
- * Build/edit in the builder; here: publish (draft → live), who gets it (every company, or the companies it's assigned
- * to on each company's page), and delete. Customers see live ones under Ready-made reports and can't change them.
+ * Admin → MeasureSquare reports: every report MeasureSquare gives customers, in one place (the old Reports tab merged
+ * in, 2026-12-15). Report Builder reports (B6): publish, every company or selected companies, delete. Built-in reports
+ * (code): selected companies only. Both: assign to a company / revoke here (or on the company's page).
  */
 export default async function AdminMsReports({ searchParams }: { searchParams: Promise<{ ok?: string; error?: string }> }) {
   const s = await requireSuperAdminPage();
   const { ok, error } = await searchParams;
   const r = await adminListMs(store(), s);
   const reports = r.status === 200 ? (r.body as { reports: Ms[] }).reports : [];
-  const assignments = (await activeAssignmentsWithOrgs()).filter((a) => isMsId(a.report_id));
+  const assignments = await activeAssignmentsWithOrgs();
+  const companies = (await orgOverview()).map((o) => ({ id: o.org_id, name: o.name })).sort((a, b) => a.name.localeCompare(b.name));
   const labels = await userLabels(assignments.map((a) => a.assigned_by));
   const action = (id: string) => p(`/api/admin/ms-reports/${encodeURIComponent(id)}`);
   const op = (id: string, value: string, label: string, danger = false) => (
@@ -30,12 +32,53 @@ export default async function AdminMsReports({ searchParams }: { searchParams: P
     </form>
   );
 
+  const assignAction = (id: string) => p(`/api/admin/reports/${encodeURIComponent(id)}/assignments`);
+  const Assigned = ({ id }: { id: string }) => {
+    const rows = assignments.filter((a) => a.report_id === id);
+    const free = companies.filter((c) => !rows.some((a) => a.org_id === c.id));
+    return (
+      <>
+        {!rows.length ? <div style={muted}>Not assigned to any company yet.</div> : (
+          <table style={table}>
+            <thead><tr><th style={th}>Company</th><th style={th}>Assigned</th><th style={th}>By</th><th style={th}></th></tr></thead>
+            <tbody>
+              {rows.map((a) => (
+                <tr key={a.id}>
+                  <td style={td}><a href={p(`/admin/orgs/${encodeURIComponent(a.org_id)}#${id}`)} style={{ color: "#1f4fd1" }}>{a.org_name}</a></td>
+                  <td style={td}>{fmt(a.assigned_at)}</td>
+                  <td style={td}>{labels.get(a.assigned_by) ?? a.assigned_by}</td>
+                  <td style={{ ...td, textAlign: "right" }}>
+                    <form action={assignAction(id)} method="post" style={{ margin: 0 }}>
+                      <input type="hidden" name="op" value="revoke" /><input type="hidden" name="orgId" value={a.org_id} />
+                      <button type="submit" style={{ ...button(), color: "#b42318", borderColor: "#fecdca" }}>Revoke</button>
+                    </form>
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        )}
+        <form action={assignAction(id)} method="post" style={{ display: "flex", gap: 8, alignItems: "center", marginTop: 10, flexWrap: "wrap" }}>
+          <input type="hidden" name="op" value="assign" />
+          <select name="orgId" required defaultValue="" style={input} aria-label="Company">
+            <option value="" disabled>Choose a company…</option>
+            {free.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}
+          </select>
+          <button type="submit" style={button()}>Assign</button>
+          <span style={muted}>Company not listed? Find it under <a href={p("/admin")} style={{ color: "#1f4fd1" }}>Organizations</a> first.</span>
+        </form>
+      </>
+    );
+  };
+  const builtIn = REPORTS;
+
   return (
     <>
       <AdminNav active="ms" />
       <div style={{ display: "flex", justifyContent: "space-between", alignItems: "flex-end", gap: 16, marginBottom: 16, flexWrap: "wrap" }}>
         <div style={{ ...muted, maxWidth: 720 }}>
-          Reports MeasureSquare builds in the Report Builder and gives to customers. Customers see live ones under Ready-made
+          Every report MeasureSquare gives customers. Report Builder reports go to every company or to the companies you
+          assign; built-in reports go only to the companies you assign. Customers see live ones under Ready-made
           reports, marked Created by MeasureSquare; they can run, export and duplicate them, never change them. Your edits reach
           every company it&apos;s given to. Drafts are seen only by Super Admins.
         </div>
@@ -70,26 +113,34 @@ export default async function AdminMsReports({ searchParams }: { searchParams: P
               <div style={{ marginTop: 12 }}>
                 {m.audience === "all" ? (
                   <div style={muted}>{m.status === "live" ? "Every company sees it." : "Every company will see it once it's published."}{rows.length > 0 && ` (${rows.length} earlier assignment${rows.length === 1 ? "" : "s"} kept in case you switch back.)`}</div>
-                ) : !rows.length ? (
-                  <div style={muted}>Not assigned to any company yet. Assign it on a company&apos;s page in Organizations.</div>
                 ) : (
-                  <table style={table}>
-                    <thead><tr><th style={th}>Company</th><th style={th}>Assigned</th><th style={th}>By</th></tr></thead>
-                    <tbody>
-                      {rows.map((a) => (
-                        <tr key={a.id}>
-                          <td style={td}><a href={p(`/admin/orgs/${encodeURIComponent(a.org_id)}#${m.id}`)} style={{ color: "#1f4fd1" }}>{a.org_name}</a></td>
-                          <td style={td}>{fmt(a.assigned_at)}</td>
-                          <td style={td}>{labels.get(a.assigned_by) ?? a.assigned_by}</td>
-                        </tr>
-                      ))}
-                    </tbody>
-                  </table>
+                  <Assigned id={m.id} />
                 )}
               </div>
             </div>
           );
         })}
+      </div>
+
+      <h2 style={{ fontSize: 18, margin: "28px 0 4px" }}>Built-in reports</h2>
+      <div style={{ ...muted, marginBottom: 12 }}>Reports built in code. Assigned with default settings; change a company&apos;s settings on its page.</div>
+      <div style={{ display: "grid", gap: 16 }}>
+        {builtIn.map((r) => (
+          <div key={r.id} id={r.id} style={card}>
+            <div style={{ display: "flex", justifyContent: "space-between", gap: 12, alignItems: "flex-start", flexWrap: "wrap" }}>
+              <div>
+                <strong>{r.name}</strong> <Badge tone="gray">Built-in</Badge> <Badge tone={statusTone(r.status)}>{r.status}</Badge>
+                <div style={{ marginTop: 6, fontSize: 14 }}>{r.description}</div>
+              </div>
+              {r.status === "draft" && r.build && (
+                <a href={p(`/reports/${r.id}`)} style={{ ...button(), textDecoration: "none" }} title="Runs on your current company">Preview</a>
+              )}
+            </div>
+            <div style={{ marginTop: 12 }}>
+              {r.status === "live" ? <Assigned id={r.id} /> : <div style={muted}>Draft: can be assigned once it&apos;s live.</div>}
+            </div>
+          </div>
+        ))}
       </div>
     </>
   );

@@ -61,7 +61,7 @@ export default async function AdminOrgDetail({ params, searchParams }: {
             {assignable.map((r) => (
               <label key={r.id} style={{ display: "flex", gap: 10, alignItems: "flex-start", cursor: "pointer" }}>
                 <input type="checkbox" name="reportIds" value={r.id} style={{ marginTop: 3 }} />
-                <span><strong>{r.name}</strong><div style={muted}>{r.description}</div></span>
+                <span><strong>{r.name}</strong> <Badge tone="gray">Built-in</Badge><div style={muted}>{r.description}</div></span>
               </label>
             ))}
             {msAssignable.map((m) => (
@@ -115,7 +115,7 @@ export default async function AdminOrgDetail({ params, searchParams }: {
             <div key={r.id} id={r.id} style={card}>
               <div style={{ display: "flex", justifyContent: "space-between", gap: 12, alignItems: "flex-start", flexWrap: "wrap" }}>
                 <div>
-                  <strong>{r.name}</strong> <Badge tone={statusTone(r.status)}>{r.status}</Badge>
+                  <strong>{r.name}</strong> <Badge tone="gray">Built-in</Badge> <Badge tone={statusTone(r.status)}>{r.status}</Badge>
                   <div style={{ ...muted, marginTop: 4 }}>Assigned {fmt(a.assigned_at)} by {labels.get(a.assigned_by) ?? a.assigned_by}</div>
                 </div>
                 <form action={reportAction(r.id)} method="post" style={{ margin: 0 }}>

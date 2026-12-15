@@ -90,12 +90,11 @@ export function ConfigFields({ schema, value }: { schema: ConfigSchema; value: R
   );
 }
 
-export function AdminNav({ active }: { active: "orgs" | "reports" | "ms" | "builder" | "activity" }) {
+export function AdminNav({ active }: { active: "orgs" | "ms" | "builder" | "activity" }) {
   const l = (on: boolean): React.CSSProperties => ({ padding: "6px 12px", borderRadius: 8, textDecoration: "none", fontSize: 14, color: on ? "#1f4fd1" : "#444", background: on ? "#eef4ff" : "transparent", fontWeight: on ? 600 : 400 });
   return (
     <nav style={{ display: "flex", gap: 6, marginBottom: 20 }}>
       <a href={p("/admin")} style={l(active === "orgs")}>Organizations</a>
-      <a href={p("/admin/reports")} style={l(active === "reports")}>Reports</a>
       <a href={p("/admin/ms-reports")} style={l(active === "ms")}>MeasureSquare reports</a>
       <a href={p("/admin/builder")} style={l(active === "builder")}>Report Builder</a>
       <a href={p("/admin/activity")} style={l(active === "activity")}>Activity log</a>
