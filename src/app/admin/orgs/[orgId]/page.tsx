@@ -4,6 +4,8 @@ import { requireSuperAdminPage } from "@/lib/admin/guard";
 import { orgDetail, userLabels } from "@/lib/admin/data";
 import { resolveOrgForAdmin } from "@/lib/admin/orgLookup";
 import { REPORTS } from "@/lib/reports/registry";
+import { msId } from "@/lib/builder/msReports";
+import { store } from "@/lib/store";
 import ActivityTable from "../../ActivityTable";
 import { AdminNav, Badge, ConfigFields, Flash, button, card, fmt, fmtDate, muted, statusTone, table, td, th } from "../../ui";
 
@@ -29,6 +31,11 @@ export default async function AdminOrgDetail({ params, searchParams }: {
   const assignable = REPORTS.filter((r) => r.status === "live" && !active.has(r.id));
   const notYet = REPORTS.filter((r) => r.status === "draft");
   const assigned = REPORTS.filter((r) => active.has(r.id));
+  // MeasureSquare reports (B6): those for selected companies are assigned here; those for every company need nothing.
+  const ms = (await store().msReports.list()).map((m) => ({ ...m, id: msId(m.id) }));
+  const msAssignable = ms.filter((m) => m.audience === "selected" && !active.has(m.id));
+  const msAssigned = ms.filter((m) => active.has(m.id));
+  const msEveryone = ms.filter((m) => m.audience === "all");
 
   return (
     <>
@@ -47,7 +54,7 @@ export default async function AdminOrgDetail({ params, searchParams }: {
       {/* Multi-select assign */}
       <h2 style={{ fontSize: 18, margin: "0 0 10px" }}>Assign reports</h2>
       <div style={{ ...card, marginBottom: 28 }}>
-        {!assignable.length ? (
+        {!assignable.length && !msAssignable.length ? (
           <div style={muted}>Every live report is already assigned to this organization.</div>
         ) : (
           <form action={p(`/api/admin/orgs/${encodeURIComponent(orgId)}/assign`)} method="post" style={{ display: "grid", gap: 10, margin: 0 }}>
@@ -57,11 +64,23 @@ export default async function AdminOrgDetail({ params, searchParams }: {
                 <span><strong>{r.name}</strong><div style={muted}>{r.description}</div></span>
               </label>
             ))}
+            {msAssignable.map((m) => (
+              <label key={m.id} style={{ display: "flex", gap: 10, alignItems: "flex-start", cursor: "pointer" }}>
+                <input type="checkbox" name="reportIds" value={m.id} style={{ marginTop: 3 }} />
+                <span>
+                  <strong>{m.name}</strong> <Badge tone="blue">MeasureSquare report</Badge> {m.status === "draft" && <Badge tone="amber">draft: shown once published</Badge>}
+                  <div style={muted}>{m.description}</div>
+                </span>
+              </label>
+            ))}
             <div style={{ display: "flex", alignItems: "center", gap: 12, marginTop: 4 }}>
               <button type="submit" style={button(true)}>Assign selected</button>
               <span style={muted}>Assigned with default settings; adjust settings below afterwards.</span>
             </div>
           </form>
+        )}
+        {msEveryone.length > 0 && (
+          <div style={{ ...muted, marginTop: 12 }}>Given to every company (no assignment needed): {msEveryone.map((m) => `${m.name}${m.status === "draft" ? " (draft)" : ""}`).join(", ")}</div>
         )}
         {notYet.length > 0 && (
           <div style={{ ...muted, marginTop: 12 }}>Not assignable yet (draft): {notYet.map((r) => r.name).join(", ")}</div>
@@ -69,9 +88,27 @@ export default async function AdminOrgDetail({ params, searchParams }: {
       </div>
 
       {/* Assigned reports: settings + revoke */}
-      <h2 style={{ fontSize: 18, margin: "0 0 10px" }}>Assigned reports <span style={muted}>({assigned.length})</span></h2>
+      <h2 style={{ fontSize: 18, margin: "0 0 10px" }}>Assigned reports <span style={muted}>({assigned.length + msAssigned.length})</span></h2>
       <div style={{ display: "grid", gap: 12, marginBottom: 28 }}>
-        {!assigned.length && <div style={{ ...card, ...muted }}>No reports assigned. This organization sees the &quot;No reports are set up&quot; message.</div>}
+        {msAssigned.map((m) => {
+          const a = active.get(m.id)!;
+          return (
+            <div key={m.id} id={m.id} style={card}>
+              <div style={{ display: "flex", justifyContent: "space-between", gap: 12, alignItems: "flex-start", flexWrap: "wrap" }}>
+                <div>
+                  <strong>{m.name}</strong> <Badge tone="blue">MeasureSquare report</Badge> <Badge tone={statusTone(m.status)}>{m.status}</Badge>
+                  {m.audience === "all" && <> <Badge tone="gray">now given to every company</Badge></>}
+                  <div style={{ ...muted, marginTop: 4 }}>Assigned {fmt(a.assigned_at)} by {labels.get(a.assigned_by) ?? a.assigned_by} · <a href={p(`/admin/ms-reports#${m.id}`)} style={{ color: "#1f4fd1" }}>manage</a></div>
+                </div>
+                <form action={reportAction(m.id)} method="post" style={{ margin: 0 }}>
+                  <input type="hidden" name="op" value="revoke" />
+                  <button type="submit" style={{ ...button(), color: "#b42318", borderColor: "#fecdca" }}>Revoke</button>
+                </form>
+              </div>
+            </div>
+          );
+        })}
+        {!assigned.length && !msAssigned.length && <div style={{ ...card, ...muted }}>No reports assigned. This organization sees the &quot;No reports are set up&quot; message.</div>}
         {assigned.map((r) => {
           const a = active.get(r.id)!;
           return (

@@ -16,6 +16,8 @@ import { btn, card, errorBox, muted, type CatalogField } from "../builder/ui";
 
 export type RunTemplate = {
   id: string; name: string; description: string; definition: Def; canEdit: boolean; system: boolean; mine: boolean; createdBy: string;
+  /** A MeasureSquare report opened by a Super Admin: edit it for every company it's given to (B6). */
+  adminEdit?: boolean;
 };
 type Header = { title: string; description: string; company: string; reporter: string; reportDate: string; dataAsOf: string | null; timeZone: string };
 type Out = { result: SlimResult; header: Header; ms: number };
@@ -79,6 +81,7 @@ export default function RunReport({ template: t, fields, rowNoun }: { template: 
         </div>
         <div style={{ display: "flex", gap: 8, alignItems: "center", flexWrap: "wrap" }}>
           {t.canEdit && <a href={p(`/builder/${t.id}`)} style={btn()}>Edit</a>}
+          {t.adminEdit && <a href={p(`/builder/${t.id}`)} style={btn()} title="Changes reach every company it's given to">Edit MeasureSquare report</a>}
           {!t.canEdit && <button type="button" style={btn()} disabled={copying} onClick={saveCopy}>{copying ? "Saving…" : "Save my copy to change it"}</button>}
           <a href={p(`/api/builder/templates/${t.id}/export?format=csv${q}`)} style={btn()}>CSV</a>
           <a href={p(`/api/builder/templates/${t.id}/export?format=xlsx${q}`)} style={btn("primary")}>Download Excel</a>

@@ -5,7 +5,7 @@ import { dataStatus } from "@/lib/orgs";
 import { builderEnabled, isSuperAdmin, logViewEmpty, visibleReports } from "@/lib/access";
 import { REPORTS } from "@/lib/reports/registry";
 import { store } from "@/lib/store";
-import { listStarters, listTemplates } from "@/lib/builder/service";
+import { listMsReports, listStarters, listTemplates } from "@/lib/builder/service";
 import AppHeader from "./components/AppHeader";
 import RefreshPanel from "./components/RefreshPanel";
 import ReportLibrary from "./components/ReportLibrary";
@@ -46,11 +46,14 @@ export default async function Home({ searchParams }: { searchParams: Promise<{ e
   type Listed = Omit<HomeTemplate, "dataset"> & { definition: { dataset?: string } };
   const withDataset = (t: Listed): HomeTemplate => ({ ...t, dataset: t.definition?.dataset ?? "" });
   const starters = builder ? (listStarters(s) as unknown as Listed[]).map(withDataset) : [];
+  // MeasureSquare reports given to this company (B6): read-only like the starters.
+  const msReports = builder ? ((await listMsReports({ store: store() }, s)) as unknown as Listed[]).map(withDataset) : [];
   const mine: HomeTemplate[] = builder ? ((((await listTemplates({ store: store() }, s)).body as { templates?: Listed[] }).templates ?? []).map(withDataset)) : [];
   // Built-in reports: the one data set they report on (besides jobs), else a summary.
   const builtinKind = (tables: string[]) => { const t = tables.filter((x) => x !== "deals"); return kindOf(t.length === 1 ? t[0] : tables.length === 1 ? "jobs" : "summary"); };
   const readyMade: LibraryItem[] = [
     ...reports.map((r) => ({ id: r.id, source: "builtin" as const, name: r.name, description: r.description, kind: builtinKind(r.dataSources?.tables ?? []) })),
+    ...msReports.map((t) => fromTemplate(t, "starter")),
     ...starters.map((t) => fromTemplate(t, "starter")),
   ];
   if (!reports.length && !builder) await logViewEmpty(store(), s);

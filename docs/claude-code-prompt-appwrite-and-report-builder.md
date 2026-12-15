@@ -323,10 +323,21 @@ Show that each matches a hand check on a small subset of the data.
 
 **Acceptance:** the homepage shows last synced, Sync CRM data, the starters and My reports; rename a report from the homepage; save the 3 reports from B4; run each; export Excel and CSV; open the Excel and confirm the header block, typed values, SUBTOTAL totals, hyperlinks and Notes sheet; confirm the links open the right CRM records.
 
-## B6. Starter templates + admin views
+## B6. Admin views + MeasureSquare reports
 (Starters moved to B5.) Add the admin views (builder assignment, template counts, read-only definitions, template activity).
+Builder assignment: on for every company (decision 2026-12-14), so the view shows that rather than a per-company switch.
 
-**Acceptance:** the admin views show my test org's templates. (Starter checks are in B5: they appear for every org; saving a copy works.)
+**Added 2026-12-15 (Jamie): MeasureSquare reports.** Super Admins build a report in the Report Builder once and give it to
+customers: to **every company** or to **selected companies** (assigned on each company's admin page, like built-in
+reports). One copy: an edit reaches every company it's given to. Customers see live ones under Ready-made reports
+("Created by MeasureSquare"), run and export them on their own data, and duplicate them to change them; they can never
+edit or delete them. Drafts are seen only by Super Admins (preview on their current company). Every change is logged.
+Stored in `ms_reports` (db/appwrite/0011_ms_reports.sql); assignments reuse `report_assignments` with `report_id = 'ms-' || id`.
+
+**Acceptance:** the admin views show my test org's templates. A Super Admin builds a MeasureSquare report, publishes it for
+selected companies and assigns it to one: only that company sees it, and its run shows only its own data; switched to
+every company, all companies see it; customers can't edit it but can duplicate it; an edit reaches every company; a
+draft is invisible to customers; deleting it removes it everywhere. (Starter checks are in B5.)
 
 ## B7. Full verification + release
 Run the full test suite, typecheck and build, then an end-to-end walkthrough on the Appwrite deployment:

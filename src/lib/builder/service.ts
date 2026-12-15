@@ -9,6 +9,7 @@ import { loadTemplateData, type LoadedData } from "./load";
 import { resolveFilters, SCHEMA_VERSION, validateTemplate, type TemplateDefinition } from "./template";
 import { builderFileName, builderWorkbook } from "./excel";
 import { isStarterId, STARTERS, starterRow } from "./starters";
+import { isMsId, msForCompany, msVisible } from "./msReports";
 import { fieldMap } from "./catalog";
 
 /**
@@ -104,9 +105,19 @@ export async function getCatalog(d: Deps, s: Session | null): Promise<Reply> {
 
 // ---------- templates ----------
 
-/** A template the user can see: a starter (every org) or a stored one shared with them / their own. */
+/** Starters and MeasureSquare reports: read-only, made by MeasureSquare, never counted as a company's own. */
+const isSystemId = (id: string) => isStarterId(id) || isMsId(id);
+
+/** A template the user can see: a starter (every org), a MeasureSquare report given to the company, or a stored one shared with them / their own. */
 async function visible(d: Deps, s: Session, id: string): Promise<TemplateRow | null> {
-  return isStarterId(id) ? starterRow(id, s.orgId) : d.store.templates.getVisible(s.orgId, s.userId, id);
+  if (isStarterId(id)) return starterRow(id, s.orgId);
+  if (isMsId(id)) return msVisible(d.store, s, id);
+  return d.store.templates.getVisible(s.orgId, s.userId, id);
+}
+
+/** The MeasureSquare reports this company's users see (homepage "Ready-made reports"). */
+export async function listMsReports(d: Deps, s: Session) {
+  return (await msForCompany(d.store, s.orgId)).map((t) => publicTemplate(t, s));
 }
 
 /** The starter reports every org sees (read-only). */
@@ -115,7 +126,7 @@ export const listStarters = (s: Session) => STARTERS.map((x) => publicTemplate(s
 export async function listTemplates(d: Deps, s: Session | null): Promise<Reply> {
   const g = gate(d, s); if (g) return g;
   const rows = await d.store.templates.listVisible(s!.orgId, s!.userId);
-  return { status: 200, body: { templates: rows.map((t) => publicTemplate(t, s!)), starters: listStarters(s!) } };
+  return { status: 200, body: { templates: rows.map((t) => publicTemplate(t, s!)), starters: listStarters(s!), measureSquare: await listMsReports(d, s!) } };
 }
 
 export async function getTemplate(d: Deps, s: Session | null, id: string): Promise<Reply> {
@@ -140,7 +151,7 @@ export async function createTemplate(d: Deps, s: Session | null, input: Template
 async function editable(d: Deps, s: Session, id: string): Promise<{ t: TemplateRow } | { reply: Reply }> {
   const t = await visible(d, s, id);
   if (!t) return { reply: err(404, "Report not found") };
-  if (isStarterId(id)) return { reply: err(403, "Standard reports can't be changed. Save your own copy to change it.") };
+  if (isSystemId(id)) return { reply: err(403, "Standard reports can't be changed. Save your own copy to change it.") };
   if (!canEdit(t, { orgId: s.orgId, userId: s.userId })) return { reply: err(403, "Only the person who created this report can change or delete it. You can duplicate it instead.") };
   return { t };
 }
@@ -175,7 +186,7 @@ export async function duplicateTemplate(d: Deps, s: Session | null, id: string, 
   const src = await visible(d, s!, id);
   if (!src) return err(404, "Report not found");
   return createTemplate(d, s, {
-    name: input.name ?? (isStarterId(id) ? src.name : `Copy of ${src.name}`).slice(0, 120), description: src.description, visibility: src.visibility, definition: src.definition,
+    name: input.name ?? (isSystemId(id) ? src.name : `Copy of ${src.name}`).slice(0, 120), description: src.description, visibility: src.visibility, definition: src.definition,
   });
 }
 
@@ -240,7 +251,7 @@ export async function runSaved(d: Deps, s: Session | null, id: string, params: u
   const r = await execute(d, s!, t.definition as unknown as TemplateDefinition, p, { title: t.name, description: t.description, cacheKey: `${t.id}@${t.updated_at}` });
   if (r.status !== 200) return r;
   const out = r.body as RunOutput;
-  if (!isStarterId(t.id)) await d.store.templates.recordRun(s!.orgId, t.id);
+  if (!isSystemId(t.id)) await d.store.templates.recordRun(s!.orgId, t.id);
   await log(d, s!, "builder_run", t, { params: p, ms: out.ms, status: out.result.status }, out.result.rowCount);
   return { status: 200, body: slim(out) };
 }

@@ -3,7 +3,7 @@ import type { CrmOrg } from "@/lib/crm/orgs";
 import {
   AlreadyAssignedError,
   type ActivityFilters, type ActivityRow, type Assignment, type CacheRepo, type CacheTable, type ConnectionsRepo,
-  type EventsRepo, type OrgOverview, type TemplatesRepo, type OrgsRepo, type OrgUser, type Store, type SyncJobsRepo, type SyncRun, type SyncRunsRepo,
+  type EventsRepo, type OrgOverview, type TemplatesRepo, type MsReportsRepo, type OrgsRepo, type OrgUser, type Store, type SyncJobsRepo, type SyncRun, type SyncRunsRepo,
 } from "./types";
 
 /**
@@ -293,6 +293,9 @@ const templates: TemplatesRepo = {
   softDelete: notOnSupabase, recordRun: notOnSupabase, allForOrg: notOnSupabase, restore: notOnSupabase,
 };
 
+/** MeasureSquare reports are Report Builder reports: none on Supabase (lists are empty, changes refused). */
+const msReports: MsReportsRepo = { list: async () => [], get: async () => null, create: notOnSupabase, update: notOnSupabase, softDelete: notOnSupabase };
+
 // ---------- the store ----------
 
 export const supabaseStore: Store = {
@@ -304,6 +307,8 @@ export const supabaseStore: Store = {
   events,
   orgs,
   templates,
+  msReports,
+  templateOverview: async () => [],
 
   // AccessStore (access-control logic in src/lib/access)
   async activeAssignments(orgId) {

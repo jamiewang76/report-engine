@@ -7,7 +7,9 @@ export type EventAction =
   | "admin_assign" | "admin_revoke" | "admin_config_change" | "admin_export_activity"
   // Report Builder (Appwrite PostgreSQL only; db/appwrite/0009_report_templates.sql)
   | "template_create" | "template_update" | "template_delete" | "template_restore"
-  | "builder_run" | "builder_export_xlsx" | "builder_export_csv";
+  | "builder_run" | "builder_export_xlsx" | "builder_export_csv"
+  // MeasureSquare reports (B6; db/appwrite/0011_ms_reports.sql)
+  | "ms_report_create" | "ms_report_update" | "ms_report_delete";
 
 export type NewEvent = {
   orgId: string | null;

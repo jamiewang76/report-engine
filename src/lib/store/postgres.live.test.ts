@@ -357,6 +357,40 @@ describe.skipIf(!URL)("postgres store (live, rolled back)", () => {
     expect((await s.events.page({ orgId: A, action: "builder_run" }, 1, 10)).total).toBe(1);
   });
 
+  it("ms_reports (B6): create, list, update with who changed it, soft delete; app role can't hard-delete", async () => {
+    const def = { schemaVersion: 1, dataset: "invoices", columns: [{ ref: "number" }] };
+    const r = await s.msReports.create({ name: "__re_test_ms__", description: "", definition: def, schema_version: 1, audience: "selected", status: "draft", created_by: "admin1", created_by_name: "Admin One" });
+    expect(r).toMatchObject({ name: "__re_test_ms__", audience: "selected", status: "draft", updated_by: "admin1", deleted_at: null, definition: def });
+    expect((await s.msReports.list()).some((x) => x.id === r.id)).toBe(true);
+    expect(await s.msReports.get("not-a-uuid")).toBeNull();
+    const u = await s.msReports.update(r.id, { status: "live", audience: "all" }, { userId: "admin2", name: "Admin Two" });
+    expect(u).toMatchObject({ status: "live", audience: "all", updated_by: "admin2", updated_by_name: "Admin Two", created_by: "admin1" });
+    await expect(raw(null, (q) => q("update ms_reports set audience = 'everyone' where id = $1", [r.id]))).rejects.toThrow(/check constraint/);
+    await expect(raw(null, (q) => q("delete from ms_reports where id = $1", [r.id]))).rejects.toThrow(/permission denied/);
+    expect(await s.msReports.softDelete(r.id, "admin2")).toBe(true);
+    expect(await s.msReports.softDelete(r.id, "admin2")).toBe(false);
+    expect(await s.msReports.get(r.id)).toBeNull();
+    expect((await s.msReports.list()).some((x) => x.id === r.id)).toBe(false);
+    // its assignments use report_assignments with the "ms-" id, like built-in reports
+    await s.orgs.insertAssignment({ org_id: A, report_id: `ms-${r.id}`, config: {}, assigned_by: "admin1" });
+    expect((await s.activeAssignments(A)).map((x) => x.reportId)).toContain(`ms-${r.id}`);
+    for (const action of ["ms_report_create", "ms_report_update", "ms_report_delete"] as const) {
+      await s.events.insert({ orgId: null, userId: "admin1", userEmail: null, reportId: `ms-${r.id}`, action, params: {}, rowCount: null });
+    }
+  });
+
+  it("admin_template_overview (B6): counts per company across orgs, though report_templates is org-scoped", async () => {
+    const def = { schemaVersion: 1, dataset: "invoices", columns: [{ ref: "number" }] };
+    const base = { created_by_name: null, description: "", definition: def, schema_version: 1 };
+    await s.templates.create(A, { ...base, created_by: "ann", name: "a1", visibility: "org" });
+    const p = await s.templates.create(A, { ...base, created_by: "ann", name: "a2", visibility: "private" });
+    await s.templates.softDelete(A, "ann", p.id);
+    await s.templates.create(B, { ...base, created_by: "bob", name: "b1", visibility: "org" });
+    const rows = (await s.templateOverview()).filter((r) => r.org_id === A || r.org_id === B).sort((x, y) => x.org_id.localeCompare(y.org_id));
+    expect(rows.map((r) => [r.org_id, r.live, r.private, r.deleted])).toEqual([[A, 1, 0, 1], [B, 1, 0, 0]]);
+    await expect(raw(null, (q) => q("select name from admin_template_overview"))).rejects.toThrow(/column "name" does not exist/); // counts only
+  });
+
   it("production path: through the pooler, app.org_id is per transaction and never leaks to the next one", async () => {
     const pool = new pg.Pool({ ...pgConfig(URL), max: 1 }); // one connection, so both transactions share it
     try {

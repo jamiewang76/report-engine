@@ -61,6 +61,9 @@ function memStore(kind: Store["kind"] = "postgres") {
     syncRuns: { lastOkFinishedAt: async (orgId: string) => (orgId === "C" ? null : "2026-03-31T09:33:00+00:00") },
     orgs: { get: async (orgId: string) => ({ org_id: orgId, name: `Company ${orgId}` }), userName: async () => null },
     insertEvent: async (e: NewEvent) => { events.push(e); },
+    msReports: { list: async () => [], get: async () => null }, // MeasureSquare reports: msReports.test.ts
+    activeAssignments: async () => [],
+    isListedSuperAdmin: async () => false,
   };
   return s as unknown as Store & { events: NewEvent[] };
 }

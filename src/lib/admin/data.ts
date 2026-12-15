@@ -1,4 +1,5 @@
 import type { Session } from "@/lib/auth/session";
+import { isMsId, MS_PREFIX } from "@/lib/builder/msReports";
 import { logEvent } from "@/lib/access";
 import { AlreadyAssignedError, store, type ActivityFilters, type ActivityRow, type Assignment, type OrgOverview, type OrgUser } from "@/lib/store";
 import { getReport } from "@/lib/reports/registry";
@@ -47,10 +48,10 @@ export async function assignReports(s: Session, org: { id: string; name: string 
   for (const id of [...new Set(reportIds)]) {
     try {
       await assignReport(s, org.id, id, {});
-      done.push(getReport(id)?.name ?? id);
+      done.push(await reportName(id));
     } catch (e) {
       if (!(e instanceof AdminError)) throw e;
-      failed.push(`${getReport(id)?.name ?? id}: ${e.message}`);
+      failed.push(`${await reportName(id)}: ${e.message}`);
     }
   }
   return { done, failed };
@@ -106,7 +107,34 @@ export class AdminError extends Error {}
 
 const actor = (s: Session) => ({ userId: s.userId, userEmail: s.email });
 
+/** A MeasureSquare report (B6) can be assigned while it's a draft (customers see it once it's live), only when it's
+ * for selected companies (one for every company needs no assignment). */
+async function msAssignable(reportId: string): Promise<{ name: string }> {
+  const r = await store().msReports.get(reportId.slice(MS_PREFIX.length));
+  if (!r) throw new AdminError("Unknown report");
+  if (r.audience === "all") throw new AdminError(`${r.name} is already given to every company`);
+  return r;
+}
+
+/** Display name of a built-in or MeasureSquare report id (admin messages). */
+export async function reportName(reportId: string): Promise<string> {
+  if (isMsId(reportId)) return (await store().msReports.get(reportId.slice(MS_PREFIX.length)))?.name ?? reportId;
+  return getReport(reportId)?.name ?? reportId;
+}
+
 export async function assignReport(s: Session, orgId: string, reportId: string, configInput: unknown) {
+  if (isMsId(reportId)) {
+    await msAssignable(reportId);
+    if (!(await store().orgs.get(orgId))) throw new AdminError("Unknown organization");
+    try {
+      await store().orgs.insertAssignment({ org_id: orgId, report_id: reportId, config: {}, assigned_by: s.userId });
+    } catch (e) {
+      if (e instanceof AlreadyAssignedError) throw new AdminError("Already assigned");
+      throw e;
+    }
+    await logEvent(store(), { ...actor(s), orgId, reportId, action: "admin_assign", params: { after: {} } });
+    return;
+  }
   const report = getReport(reportId);
   if (!report) throw new AdminError("Unknown report");
   if (report.status !== "live") throw new AdminError(`${report.name} is ${report.status}; only live reports can be assigned`);

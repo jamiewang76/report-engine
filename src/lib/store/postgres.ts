@@ -4,7 +4,7 @@ import {
   AlreadyAssignedError,
   type ActivityFilters, type ActivityRow, type Assignment, type CacheRepo, type CacheTable, type ConnectionsRepo,
   type EventsRepo, type OrgOverview, type OrgsRepo, type OrgUser, type Store, type SyncJobsRepo, type SyncRun, type SyncRunsRepo,
-  type TemplateRow, type TemplatesRepo, type CacheCondition,
+  type TemplateRow, type TemplatesRepo, type MsReportRow, type MsReportsRepo, type TemplateOverview, type CacheCondition,
 } from "./types";
 
 /**
@@ -444,6 +444,35 @@ export function createPostgresStore(tx: Executor, opts: PostgresStoreOptions = {
     },
   };
 
+  // ---------- ms_reports (B6: MeasureSquare reports) ----------
+  const msReports: MsReportsRepo = {
+    list() {
+      return all<MsReportRow>(null, "select * from ms_reports where deleted_at is null order by updated_at desc");
+    },
+    async get(id) {
+      if (!UUID.test(id)) return null;
+      return one<MsReportRow>(null, "select * from ms_reports where id = $1 and deleted_at is null", [id]);
+    },
+    async create(r) {
+      return (await one<MsReportRow>(null,
+        `insert into ms_reports (name, description, definition, schema_version, audience, status, created_by, created_by_name, updated_by, updated_by_name)
+         values ($1, $2, $3, $4, $5, $6, $7, $8, $7, $8) returning *`,
+        [r.name, r.description, param(r.definition), r.schema_version, r.audience, r.status, r.created_by, r.created_by_name]))!;
+    },
+    async update(id, patch, by) {
+      if (!UUID.test(id)) return null;
+      const cols = (["name", "description", "definition", "schema_version", "audience", "status"] as const).filter((c) => patch[c] !== undefined);
+      return one<MsReportRow>(null,
+        `update ms_reports set ${[...cols.map((c, i) => `${c} = ${i + 4}`), "updated_by = $2", "updated_by_name = $3", "updated_at = now()"].join(", ")}
+         where id = $1 and deleted_at is null returning *`,
+        [id, by.userId, by.name, ...cols.map((c) => param(patch[c]))]);
+    },
+    async softDelete(id, by) {
+      if (!UUID.test(id)) return false;
+      return !!(await one(null, "update ms_reports set deleted_at = now(), deleted_by = $2 where id = $1 and deleted_at is null returning id", [id, by]));
+    },
+  };
+
   return {
     kind: "postgres",
     cache,
@@ -453,6 +482,8 @@ export function createPostgresStore(tx: Executor, opts: PostgresStoreOptions = {
     events,
     orgs,
     templates,
+    msReports,
+    templateOverview: () => all<TemplateOverview>(null, "select org_id, live::int, private::int, deleted::int, runs::int, last_changed_at, last_run_at from admin_template_overview"),
 
     async activeAssignments(orgId) {
       requireOrg(orgId);

@@ -3,6 +3,8 @@ import { getSession } from "@/lib/auth/session";
 import { getCatalog, getTemplate } from "@/lib/builder/service";
 import { DATASETS, type DatasetId } from "@/lib/builder/catalog";
 import { store } from "@/lib/store";
+import { isSuperAdmin } from "@/lib/access";
+import { isMsId } from "@/lib/builder/msReports";
 import AppHeader from "../../components/AppHeader";
 import Unavailable from "../../builder/Unavailable";
 import type { Catalog } from "../../builder/ui";
@@ -29,7 +31,7 @@ export default async function MyReportPage({ params }: { params: Promise<{ id: s
       <AppHeader session={s} active="reports" />
       <main style={{ maxWidth: 1400, margin: "24px auto", padding: "0 24px" }}>
         <RunReport
-          template={{ id: t.id, name: t.name, description: t.description, definition: t.definition, canEdit: t.canEdit, system: t.system, mine: t.mine, createdBy: t.createdBy }}
+          template={{ id: t.id, name: t.name, description: t.description, definition: t.definition, canEdit: t.canEdit, system: t.system, mine: t.mine, createdBy: t.createdBy, adminEdit: isMsId(id) && (await isSuperAdmin(deps.store, s)) }}
           fields={ds?.fields ?? []}
           rowNoun={{ one: noun, many: meta?.label.toLowerCase() ?? "records" }}
         />

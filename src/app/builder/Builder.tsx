@@ -34,7 +34,7 @@ export type Def = {
   topN?: number;
   chart?: { type: "bar" | "line"; values: string[] };
 };
-export type Initial = { id: string; name: string; description: string; visibility: "org" | "private"; definition: Def; canEdit: boolean } | null;
+export type Initial = { id: string; name: string; description: string; visibility: "org" | "private"; definition: Def; canEdit: boolean; system?: boolean } | null;
 type Preview = { state: "idle" | "loading" } | { state: "ok"; result: SlimResult; ms: number; dataAsOf: string | null } | { state: "error"; message: string; errors?: string[] };
 
 export const STEPS = ["dataset", "columns", "filters", "rows", "pivot", "values", "calculated", "sort", "chart"] as const;
@@ -124,7 +124,11 @@ function makeId(label: string, taken: Set<string>): string {
   return id;
 }
 
-export default function Builder({ catalog, initial, openStep }: { catalog: Catalog; initial: Initial; openStep?: Step }) {
+/**
+ * ms: a MeasureSquare report (B6), for Super Admins: saved through the admin API (no "who can see it"; that's set in
+ * Admin → MeasureSquare reports), and built without any company's custom fields.
+ */
+export default function Builder({ catalog, initial, openStep, ms = false }: { catalog: Catalog; initial: Initial; openStep?: Step; ms?: boolean }) {
   const firstDs = catalog.datasets.find((d) => d.available)!;
   const [def, setDef] = useState<Def>(() => initial?.definition ?? emptyDef(firstDs.id, firstDs.fields));
   const [step, setStep] = useState<Step | null>(openStep ?? (initial ? null : "dataset"));
@@ -205,17 +209,20 @@ export default function Builder({ catalog, initial, openStep }: { catalog: Catal
   async function save(asNew: boolean) {
     setSaving(true); setSaveMsg(null);
     try {
-      const payload = { name: title, description: meta.description, visibility: meta.visibility, definition: def };
+      const payload = ms ? { name: title, description: meta.description, definition: def } : { name: title, description: meta.description, visibility: meta.visibility, definition: def };
+      const base = ms ? "/api/admin/ms-reports" : "/api/builder/templates";
       const res = meta.id && !asNew
-        ? await fetch(p(`/api/builder/templates/${meta.id}`), { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify(payload) })
-        : await fetch(p("/api/builder/templates"), { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(payload) });
+        ? await fetch(p(`${base}/${meta.id}`), { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify(payload) })
+        : await fetch(p(base), { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(payload) });
       const body = await res.json().catch(() => ({}));
       if (!res.ok) { setSaveMsg({ ok: false, text: body.error ?? "Couldn't save.", errors: body.errors }); return; }
-      const t = body.template;
+      const t = ms ? { ...body.report, visibility: "org", canEdit: true } : body.template;
       setMeta({ id: t.id, name: t.name, description: t.description, visibility: t.visibility, canEdit: t.canEdit });
       setDirty(false);
       setNamed(true);
-      setSaveMsg({ ok: true, text: asNew || !meta.id ? "Saved. It's on your home page under My reports." : "Saved." });
+      setSaveMsg({ ok: true, text: ms
+        ? (asNew || !meta.id ? `Saved as a ${t.status === "live" ? "live" : "draft"} MeasureSquare report. Choose who gets it in Admin.` : `Saved. Every company it's given to sees this version${t.status === "live" ? " now" : " once it's published"}.`)
+        : asNew || !meta.id ? "Saved. It's on your home page under My reports." : "Saved." });
       window.history.replaceState(null, "", p(`/builder/${t.id}`));
       void runPreview(); // saving builds the report
     } catch {
@@ -300,10 +307,14 @@ export default function Builder({ catalog, initial, openStep }: { catalog: Catal
             title="Named from your choices until you type your own title"
             style={{ fontSize: 22, fontWeight: 700, color: "#101828", border: "1px solid transparent", borderBottom: "1px dashed #d0d5dd", padding: "2px 0", width: "100%", background: "none", fontFamily: "inherit", outline: "none" }} />
           <div style={{ display: "flex", gap: 12, alignItems: "center", flexWrap: "wrap", fontSize: 13 }}>
-            <select aria-label="Who can see it" style={input} value={meta.visibility} onChange={(e) => { setMeta({ ...meta, visibility: e.target.value as Meta["visibility"] }); setDirty(true); }}>
-              <option value="org">Shared with my company</option>
-              <option value="private">Only me</option>
-            </select>
+            {ms ? (
+              <span style={{ background: "#eef4ff", color: "#1f4fd1", borderRadius: 999, padding: "3px 10px", fontWeight: 600 }} title="Choose which companies get it in Admin → MeasureSquare reports">MeasureSquare report</span>
+            ) : (
+              <select aria-label="Who can see it" style={input} value={meta.visibility} onChange={(e) => { setMeta({ ...meta, visibility: e.target.value as Meta["visibility"] }); setDirty(true); }}>
+                <option value="org">Shared with my company</option>
+                <option value="private">Only me</option>
+              </select>
+            )}
             {!showDetails && <button type="button" style={btn("link")} onClick={() => setShowDetails(true)}>+ Add a description</button>}
             <span style={muted}>{!named ? "Named from your choices; type to rename." : meta.id ? (dirty ? "Unsaved changes" : "Saved") : "Not saved yet"}</span>
             {canOverwrite && <button type="button" disabled={busy} style={btn("link", busy)} onClick={() => save(true)} title="Keeps the saved one as it is">Save as a new report</button>}
@@ -332,13 +343,13 @@ export default function Builder({ catalog, initial, openStep }: { catalog: Catal
               <button type="button" style={btn()} onClick={() => setConfirmReset(false)}>Cancel</button>
             </div>
           )}
-          {saveMsg && (saveMsg.ok ? <div style={{ color: "#067647", fontSize: 13 }}>{saveMsg.text}{meta.id && <> <a href={p(`/my-reports/${meta.id}`)} style={btn("link")}>Open report →</a></>}</div> : (
+          {saveMsg && (saveMsg.ok ? <div style={{ color: "#067647", fontSize: 13 }}>{saveMsg.text}{meta.id && <> <a href={p(`/my-reports/${meta.id}`)} style={btn("link")}>Open report →</a></>}{ms && meta.id && <> <a href={p(`/admin/ms-reports#${meta.id}`)} style={btn("link")}>Admin →</a></>}</div> : (
             <div style={errorBox}>
               <div style={{ fontWeight: 600 }}>{saveMsg.text}</div>
               {saveMsg.errors && <ul style={{ margin: "6px 0 0", paddingLeft: 18 }}>{saveMsg.errors.map((e, i) => <li key={i}>{e}</li>)}</ul>}
             </div>
           ))}
-          {!meta.canEdit && <div style={noteBox}>A colleague created this report. You can change it here and save your own copy.</div>}
+          {!meta.canEdit && <div style={noteBox}>{initial?.system ? "MeasureSquare made this report." : "A colleague created this report."} You can change it here and save your own copy.</div>}
         </div>
       )}
 

@@ -196,6 +196,33 @@ export interface TemplatesRepo {
   restore(orgId: string, id: string): Promise<boolean>;
 }
 
+/**
+ * ms_reports (B6): Report Builder reports MeasureSquare Super Admins build once and give to customer companies, every
+ * company (audience 'all') or those with an assignment row report_id = 'ms-' + id ('selected'). Server table: the app
+ * decides who sees what (src/lib/builder/msReports.ts). Soft delete only.
+ */
+export type MsAudience = "all" | "selected";
+export type MsStatus = "draft" | "live";
+export type MsReportRow = {
+  id: string; name: string; description: string; definition: Record<string, unknown>; schema_version: number;
+  audience: MsAudience; status: MsStatus;
+  created_by: string; created_by_name: string | null; updated_by: string; updated_by_name: string | null;
+  created_at: string; updated_at: string; deleted_at: string | null; deleted_by: string | null;
+};
+export type NewMsReport = Pick<MsReportRow, "name" | "description" | "definition" | "schema_version" | "audience" | "status" | "created_by" | "created_by_name">;
+export type MsReportPatch = Partial<Pick<MsReportRow, "name" | "description" | "definition" | "schema_version" | "audience" | "status">>;
+export interface MsReportsRepo {
+  /** Not deleted, newest change first. */
+  list(): Promise<MsReportRow[]>;
+  /** Not deleted; null for an unknown id or one that isn't a UUID. */
+  get(id: string): Promise<MsReportRow | null>;
+  create(r: NewMsReport): Promise<MsReportRow>;
+  update(id: string, patch: MsReportPatch, by: { userId: string; name: string | null }): Promise<MsReportRow | null>;
+  softDelete(id: string, by: string): Promise<boolean>;
+}
+/** Admin "Report Builder" view: custom report counts per company (db/appwrite/0011 admin_template_overview). */
+export type TemplateOverview = { org_id: string; live: number; private: number; deleted: number; runs: number; last_changed_at: string | null; last_run_at: string | null };
+
 export interface Store extends AccessStore {
   readonly kind: "supabase" | "postgres";
   cache(orgId: string): CacheRepo;
@@ -205,4 +232,7 @@ export interface Store extends AccessStore {
   events: EventsRepo;
   orgs: OrgsRepo;
   templates: TemplatesRepo;
+  msReports: MsReportsRepo;
+  /** Admin: custom report counts per company (Appwrite only). */
+  templateOverview(): Promise<TemplateOverview[]>;
 }
