@@ -262,36 +262,48 @@ export function csvCell(v: unknown): string {
   return /[",\n\r]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
 }
 
-export async function exportCsv(d: Deps, s: Session | null, id: string, params: unknown): Promise<Reply<string | { error: string }> & { filename?: string }> {
-  const g = gate(d, s); if (g) return g as Reply<{ error: string }>;
-  const t = await visible(d, s!, id);
-  if (!t) return err(404, "Report not found") as Reply<{ error: string }>;
-  const p = paramsOf(params);
-  const r = await execute(d, s!, t.definition as unknown as TemplateDefinition, p, { title: t.name, description: t.description, cacheKey: `${t.id}@${t.updated_at}` });
+type Source = { id: string; name: string; description: string; definition: unknown; cacheKey?: string };
+type FileReply = Reply<Buffer | string | { error: string }> & { filename?: string };
+
+async function renderCsv(d: Deps, s: Session, t: Source, p: Record<string, unknown>): Promise<FileReply> {
+  const r = await execute(d, s, t.definition as TemplateDefinition, p, { title: t.name, description: t.description, cacheKey: t.cacheKey });
   if (r.status !== 200) return r as Reply<{ error: string }>;
   const out = r.body as RunOutput;
   if (out.result.status !== "ok") return err(409, out.result.message) as Reply<{ error: string }>;
   const cols = out.result.columns;
   const lines = [cols.map((c) => csvCell(c.label)).join(","), ...out.result.rows.map((row) => cols.map((c) => csvCell(row[c.ref])).join(","))];
-  await log(d, s!, "builder_export_csv", t, { params: p }, out.result.rows.length);
+  await log(d, s, "builder_export_csv", t, { params: p }, out.result.rows.length);
   return { status: 200, body: "﻿" + lines.join("\r\n") + "\r\n", filename: builderFileName(t.name, out.header.company, out.header.reportDate, "csv") };
 }
 
 /** Excel per the standard (header block with the report's title, typed values, SUBTOTAL totals, hyperlinks, Notes). */
-export async function exportXlsx(d: Deps, s: Session | null, id: string, params: unknown): Promise<Reply<Buffer | { error: string }> & { filename?: string }> {
-  const g = gate(d, s); if (g) return g as Reply<{ error: string }>;
-  const t = await visible(d, s!, id);
-  if (!t) return err(404, "Report not found") as Reply<{ error: string }>;
-  const p = paramsOf(params);
-  const def = t.definition as unknown as TemplateDefinition;
-  const r = await execute(d, s!, def, p, { title: t.name, description: t.description, cacheKey: `${t.id}@${t.updated_at}` });
+async function renderXlsx(d: Deps, s: Session, t: Source, p: Record<string, unknown>): Promise<FileReply> {
+  const r = await execute(d, s, t.definition as TemplateDefinition, p, { title: t.name, description: t.description, cacheKey: t.cacheKey });
   if (r.status !== 200) return r as Reply<{ error: string }>;
   const out = r.body as RunOutput;
   if (out.result.status !== "ok") return err(409, out.result.message) as Reply<{ error: string }>;
-  const custom = await (d.customFields?.(s!.orgId) ?? Promise.resolve([]));
-  const v = validateTemplate(def, custom); // defaults filled in (starters and older saves may omit empty lists)
+  const v = validateTemplate(t.definition, await (d.customFields?.(s.orgId) ?? Promise.resolve([]))); // defaults filled in (starters and older saves may omit empty lists)
   if (!v.ok) return err(400, "The report has problems") as Reply<{ error: string }>;
   const buf = await builderWorkbook({ header: out.header, result: out.result, def: v.value, fields: fieldMap(v.fields), rowNoun: DATASETS[v.value.dataset as DatasetId].label.toLowerCase() });
-  await log(d, s!, "builder_export_xlsx", t, { params: p }, out.result.rowCount);
+  await log(d, s, "builder_export_xlsx", t, { params: p }, out.result.rowCount);
   return { status: 200, body: buf, filename: builderFileName(t.name, out.header.company, out.header.reportDate, "xlsx") };
+}
+
+async function exportSaved(d: Deps, s: Session | null, id: string, params: unknown, render: typeof renderCsv): Promise<FileReply> {
+  const g = gate(d, s); if (g) return g as Reply<{ error: string }>;
+  const t = await visible(d, s!, id);
+  if (!t) return err(404, "Report not found") as Reply<{ error: string }>;
+  return render(d, s!, { id: t.id, name: t.name, description: t.description, definition: t.definition, cacheKey: `${t.id}@${t.updated_at}` }, paramsOf(params));
+}
+
+/** CSV of the matching records, named after the report. */
+export const exportCsv = (d: Deps, s: Session | null, id: string, params: unknown) => exportSaved(d, s, id, params, renderCsv);
+export const exportXlsx = (d: Deps, s: Session | null, id: string, params: unknown) => exportSaved(d, s, id, params, renderXlsx);
+
+/** Download what the builder shows before (or without) saving: same files, titled with the name typed in the builder. */
+export async function exportUnsaved(d: Deps, s: Session | null, input: { name?: unknown; description?: unknown; definition?: unknown; params?: unknown }, format: "xlsx" | "csv"): Promise<FileReply> {
+  const g = gate(d, s); if (g) return g as Reply<{ error: string }>;
+  const name = typeof input.name === "string" && input.name.trim() ? input.name.trim().slice(0, 120) : "Report";
+  const description = typeof input.description === "string" ? input.description.trim().slice(0, 2000) : "";
+  return (format === "csv" ? renderCsv : renderXlsx)(d, s!, { id: "unsaved", name, description, definition: input.definition }, paramsOf(input.params));
 }

@@ -4,7 +4,7 @@ import { getCatalog } from "@/lib/builder/service";
 import type { Store } from "@/lib/store/types";
 import type { ReactElement } from "react";
 import { validateTemplate } from "@/lib/builder/template";
-import Builder, { choosePivot, forPreview, sortKind, STEPS, type Def } from "./Builder";
+import Builder, { autoTitle, choosePivot, forPreview, sortKind, STEPS, type Def } from "./Builder";
 import ResultView from "./ResultView";
 import type { Catalog } from "./ui";
 import { runTemplate } from "@/lib/builder/engine";
@@ -41,7 +41,7 @@ describe("builder UI", () => {
     const cat = await catalog();
     for (const step of STEPS) {
       const fresh = render(<Builder catalog={cat} initial={null} openStep={step} />);
-      expect(fresh).toContain("New report");
+      expect(fresh).toContain('value="Job Report"'); // named from the choices until the user types a title
       const saved = render(<Builder catalog={cat} initial={{ id: "t1", name: "Paid by customer", description: "", visibility: "org", definition: DEF, canEdit: false }} openStep={step} />);
       expect(saved).toContain("Paid by customer");
       expect(saved).toContain("A colleague created this report");
@@ -81,7 +81,8 @@ describe("builder UI", () => {
     const r = runTemplate({ def: def.value, fields, orgId: "A", rows, asOf: "2026-03-31" });
     const html = render(<ResultView result={{ ...r, rows: undefined } as never} />);
     for (const s of ["Jan 2026", "Feb 2026", "Acme", "Beta", "$130.00", "-$20.00", "Paid %", "76.9%"]) expect(html).toContain(s);
-    expect(html).toContain("Show the 3 matching records");
+    expect(html).toContain("Open a group to see its records."); // grouped + split: records open under their group
+    expect(html).not.toContain("Show the 3 matching records");
     const flat = runTemplate({ def: { ...def.value, groupBy: [], pivot: undefined, summaryFormulas: [], values: [] }, fields, orgId: "A", rows, asOf: "2026-03-31" });
     const list = render(<ResultView result={flat as never} />);
     expect(list).toContain('href="https://crm.measuresquare.com/crm/sales/invoices/i1"');
@@ -182,5 +183,24 @@ describe("B5 pages", () => {
     expect(two.match(/<polyline /g)).toHaveLength(2);
     expect(render(<Chart result={r} chart={undefined} />)).toBe("");
     expect(cat.datasets.length).toBeGreaterThan(0);
+  });
+});
+
+describe("report title", () => {
+  it("is named from what the report is on, plus the date filter, until the user types one", async () => {
+    const cat = await catalog();
+    const ds = (id: string) => cat.datasets.find((d) => d.id === id)!;
+    expect(autoTitle({ dataset: "jobs", filters: [] }, ds("jobs"))).toBe("Job Report");
+    expect(autoTitle({ dataset: "jobs", filters: [{ field: "won_date", op: "preset", value: { preset: "this_year" } }] }, ds("jobs"))).toBe("Job Report This Year");
+    expect(autoTitle({ dataset: "work_orders", filters: [{ field: "status", op: "is", value: "Approved" }, { field: "order_date", op: "preset", value: { preset: "last_n_days", n: 30 } }] }, ds("work_orders"))).toBe("Work Order Report Last 30 Days");
+    expect(autoTitle({ dataset: "invoices", filters: [{ field: "invoice_date", op: "between", value: ["2026-01-01", "2026-03-31"] }] }, ds("invoices"))).toBe("Invoice Report Jan 1, 2026 – Mar 31, 2026");
+    expect(autoTitle({ dataset: "invoices", filters: [{ field: "invoice_date", op: "preset", ask: true }] }, ds("invoices"))).toBe("Invoice Report"); // asked, no default
+    // a saved report keeps its own title; there is no Save step any more, Save report sits by the preview
+    const saved = render(<Builder catalog={cat} initial={{ id: "t1", name: "Issued WO by month", description: "", visibility: "org", definition: DEF, canEdit: true }} />);
+    expect(saved).toContain('value="Issued WO by month"');
+    expect(saved).toContain(">Save report</button>");
+    expect(saved).toContain(">Excel</button>");
+    expect(saved).toContain(">CSV</button>");
+    expect(STEPS).not.toContain("save" as never);
   });
 });

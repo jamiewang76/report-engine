@@ -6,7 +6,8 @@ import { card, isNumeric, muted, noteBox, recordUrl, show } from "./ui";
 /**
  * Renders a Report Builder result (the JSON from run/preview): totals strip, grouped table and the matching records.
  * Grouped with columns: one table; the lowest groups open to list their records under the report's columns.
- * With split into columns (pivot): the grouped table, and the records listed separately below.
+ * With split into columns (pivot) and rows grouped: same, and each record shows its value in its own column
+ * (e.g. Job → its work orders, each counted under its month). Pivot without grouping: records listed below.
  * Used by the builder's preview and the report page.
  */
 
@@ -51,7 +52,7 @@ export default function ResultView({ result: r, rowNoun = { one: "record", many:
   if (r.status !== "ok") return <div style={noteBox}>{r.message}</div>;
 
   const grouped = r.groups.length > 0 || !!r.pivot;
-  const inline = r.groups.length > 0 && !r.pivot && r.columns.length > 0; // records listed inside the grouped table
+  const inline = r.groups.length > 0 && r.columns.length > 0; // records listed inside the grouped table
   const noun = r.rowCount === 1 ? rowNoun.one : rowNoun.many;
   const nothing = !r.columns.length && !grouped && !r.values.length;
   const pivotCols = r.pivot?.columns ?? [];
@@ -104,11 +105,16 @@ export default function ResultView({ result: r, rowNoun = { one: "record", many:
         <tr key={`${id}#${i}`}>
           <td style={{ ...td, ...stick() }} />
           {cols.map((c) => <RecordCell key={c.ref} c={c} row={row} />)}
-          <td style={td} colSpan={(countCol ? 1 : 0) + vals.length} />
+          {r.pivot ? (
+            <>
+              {pivotCols.map((c) => <Fragment key={c.key}>{row.__p === c.key ? valueCells(row.__v as ValueCells) : vals.map((v) => <td key={v.id} style={td} />)}</Fragment>)}
+              {valueCells(row.__v as ValueCells)}
+            </>
+          ) : <td style={td} colSpan={(countCol ? 1 : 0) + vals.length} />}
         </tr>,
       ));
       if (records.length < g.count) out.push(
-        <tr key={`${id}#more`}><td style={{ ...td, ...stick() }} /><td colSpan={cols.length + (countCol ? 1 : 0) + vals.length} style={{ ...td, ...muted }}>
+        <tr key={`${id}#more`}><td style={{ ...td, ...stick() }} /><td colSpan={cols.length + (countCol ? 1 : 0) + vals.length * (pivotCols.length + 1)} style={{ ...td, ...muted }}>
           {records.length ? `${g.count - records.length} more` : `${g.count} ${g.count === 1 ? rowNoun.one : rowNoun.many}`} not shown in the preview (it lists the first {r.preview.length.toLocaleString("en-US")}). Download to get them all.
         </td></tr>,
       );
@@ -141,6 +147,7 @@ export default function ResultView({ result: r, rowNoun = { one: "record", many:
               {r.pivot && (
                 <tr>
                   <th style={{ ...th, ...stick("#f9fafb"), zIndex: 2 }}>{oneHeader ? firstHead : null}</th>
+                  {oneHeader ? cols.map((c) => <th key={c.ref} style={{ ...th, ...(isNumeric(c.format) ? num : {}) }}>{c.label}</th>) : cols.length > 0 && <th colSpan={cols.length} style={th} />}
                   {pivotCols.map((c) => <th key={c.key} colSpan={Math.max(vals.length, 1)} style={{ ...th, ...num, borderLeft: "1px solid #e4e7ec" }}>{c.label}</th>)}
                   <th colSpan={Math.max(vals.length, 1)} style={{ ...th, ...num, borderLeft: "1px solid #e4e7ec" }}>Total</th>
                 </tr>
@@ -148,8 +155,8 @@ export default function ResultView({ result: r, rowNoun = { one: "record", many:
               {!oneHeader && (
                 <tr>
                   <th style={{ ...th, ...stick("#f9fafb"), zIndex: 2, top: headTop }}>{firstHead}</th>
-                  {cols.map((c) => <th key={c.ref} style={{ ...th, ...(isNumeric(c.format) ? num : {}) }}>{c.label}</th>)}
-                  {countCol && <th style={{ ...th, ...num }}>Count</th>}
+                  {cols.map((c) => <th key={c.ref} style={{ ...th, ...(isNumeric(c.format) ? num : {}), top: headTop }}>{c.label}</th>)}
+                  {countCol && <th style={{ ...th, ...num, top: headTop }}>Count</th>}
                   {[...pivotCols.map((c) => c.key), "__total"].filter((k) => r.pivot || k === "__total").flatMap((k) =>
                     vals.map((v: OutValue) => <th key={`${k}:${v.id}`} style={{ ...th, ...num, top: headTop }}>{v.label}</th>))}
                 </tr>

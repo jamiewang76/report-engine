@@ -492,3 +492,22 @@ describe("grouped preview shares the row cap across groups", () => {
     expect(r.values.map((x) => !!x.recordCount)).toEqual([true, false]);
   });
 });
+
+describe("grouped + split into columns: records open under their group (e.g. Job → its WOs by month)", () => {
+  it("each record carries its column and its own values, and they add up to the group's cells", () => {
+    const r = run({
+      dataset: "invoices", columns: [{ ref: "number" }], groupBy: [{ field: "job.job_number" }],
+      pivot: { field: "invoice_date", bucket: "month" }, values: [{ id: "n", agg: "count" }, { id: "amt", agg: "sum", field: "amount" }],
+    }, INV);
+    const j100 = r.rows.filter((x) => (x.__g as string[])[0] === "j-100");
+    expect(j100.map((x) => [x.number, x.__p, (x.__v as Record<string, unknown>).n, (x.__v as Record<string, unknown>).amt]))
+      .toEqual([["INV-1", "2026-01", 1, 100], ["INV-4", "2026-03", 1, 49.95]]);
+    const g = find(r.groups, "J-100");
+    for (const col of r.pivot!.columns) {
+      const inCol = j100.filter((x) => x.__p === col.key);
+      expect(g.cells![col.key].n).toBe(inCol.length);
+    }
+    // without a pivot, records carry no column
+    expect(run({ dataset: "invoices", columns: [{ ref: "number" }], groupBy: [{ field: "status" }] }, INV).rows[0].__p).toBeUndefined();
+  });
+});

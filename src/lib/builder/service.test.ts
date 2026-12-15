@@ -1,11 +1,12 @@
 import { beforeEach, describe, expect, it } from "vitest";
+import ExcelJS from "exceljs";
 import type { Session } from "@/lib/auth/session";
 import type { NewEvent } from "@/lib/access/store";
 import type { Store, TemplateRow } from "@/lib/store/types";
 import { canEdit, canView } from "./access";
 import type { CacheRow } from "./catalog";
 import {
-  _clearRunCache, createTemplate, csvCell, deleteTemplate, duplicateTemplate, exportCsv, exportXlsx, getCatalog, getTemplate,
+  _clearRunCache, createTemplate, csvCell, deleteTemplate, duplicateTemplate, exportCsv, exportUnsaved, exportXlsx, getCatalog, getTemplate,
   listTemplates, preview, runSaved, updateTemplate, type Deps,
 } from "./service";
 
@@ -287,5 +288,27 @@ describe("B5: starter reports, rename, Excel export", () => {
     notes.eachRow((row) => text.push(String(row.getCell(1).value ?? "")));
     expect(text).toContain("How this report is built");
     expect(store.events.at(-1)).toMatchObject({ action: "builder_export_xlsx", rowCount: 2 });
+  });
+});
+
+describe("downloading from the builder before saving", () => {
+  it("Excel and CSV of an unsaved definition, titled with the builder's name; org-scoped, gated and logged", async () => {
+    _clearRunCache();
+    const d = deps();
+    expect((await exportUnsaved(d, null, { name: "x", definition: DEF }, "csv")).status).toBe(401);
+    const csv = await exportUnsaved(d, ann, { name: "Invoice Report This Year", definition: DEF }, "csv");
+    expect(csv.status).toBe(200);
+    expect(csv.filename).toMatch(/^Invoice-Report-This-Year_.*\.csv$/);
+    expect(csv.body as string).not.toContain("B-SECRET");
+    expect((csv.body as string).trim().split("\r\n")).toHaveLength(3); // header + org A's two invoices
+    const xlsx = await exportUnsaved(d, ann, { name: "  ", definition: DEF }, "xlsx");
+    expect(xlsx.status).toBe(200);
+    expect(xlsx.filename).toMatch(/^Report_.*\.xlsx$/); // no name: "Report"
+    const wb = new ExcelJS.Workbook();
+    await wb.xlsx.load(xlsx.body as unknown as ArrayBuffer);
+    expect(wb.getWorksheet("Report")!.getCell("A1").value).toBe("Report");
+    expect((d.store as unknown as { events: { action: string; params: { templateId?: string } }[] }).events.slice(-2).map((e) => [e.action, e.params.templateId]))
+      .toEqual([["builder_export_csv", "unsaved"], ["builder_export_xlsx", "unsaved"]]);
+    expect((await exportUnsaved(d, ann, { name: "Bad", definition: { ...DEF, dataset: "nope" } }, "xlsx")).status).toBe(400);
   });
 });

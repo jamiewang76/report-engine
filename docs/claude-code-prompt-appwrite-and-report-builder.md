@@ -194,7 +194,7 @@ Each dataset has a **field catalog**: field id, label, type (text, number, money
 8. **Sort**: by any column or aggregate; optional "Top N" rows.
 9. **Chart (optional)**: bar or line from the grouped/pivoted result (x = first grouping level or the pivot field, y = one or two values). Shown above the table; included in Excel as a chart if exceljs supports it, otherwise as the chart's data table plus a note.
 10. **Links**: record number columns (Job #, Invoice #, PO #, WO #, Bid #, Quote #, CO #) link to the record in MeasureSquare CRM in a new tab. Job URL: `https://crm.measuresquare.com/crm/sales/deals/{dealId}`. ⏸ JAMIE: ask me for one sample URL of each other record type and use those patterns.
-11. **Save as template**: name (required), description (used as the report description in the header and Excel), visibility. Also: Duplicate, Edit, Delete (soft delete; restorable by Super Admin).
+11. **Save as template** (no separate step; Jamie, 2026-12-14): the title sits at the top of the builder and names itself from the choices: "{Record} Report" plus the date filter, e.g. "Job Report", "Job Report This Year" (a new report opens on step 1 with Jobs selected, so it starts as "Job Report"). The user can type over it at any time; once typed, it stays. Description (optional, used in the header and Excel) and visibility sit under the title. **Save report** sits next to **Update preview**; saving also builds the report. **Excel** and **CSV** buttons sit there too and download what the builder shows, saved or not, titled with the current title. Also: Duplicate, Edit, Delete (soft delete; restorable by Super Admin).
 
 ### Customer homepage (Jamie, 2026-12-14)
 One page after sign-in, for every customer:
@@ -304,7 +304,7 @@ Routes to list/get/create/update/duplicate/delete templates, run a template (wit
 **Acceptance:** route tests for each permission case (no builder assigned → 403; another org's template → 404; editing someone else's template → 403; private template hidden from colleagues), plus logging assertions.
 
 ## B4. Builder UI
-The step-by-step builder from the spec (Dataset → Columns → Filters → Rows → Pivot → Values → Calculated → Sort → Chart → Save), with the live preview, clear empty states, and validation messages. Keep it simple and consistent with the existing report pages.
+The step-by-step builder from the spec (Dataset → Columns → Filters → Rows → Pivot → Values → Calculated → Sort → Chart; title, Save report and Excel/CSV in the header, see item 11), with the live preview, clear empty states, and validation messages. Keep it simple and consistent with the existing report pages.
 
 **Acceptance:** using my test org, build these three reports in the UI and screenshot each preview:
 1. Invoices this year by month (pivot) by customer (rows), sum Total

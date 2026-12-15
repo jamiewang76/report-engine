@@ -11,8 +11,9 @@ import {
 
 /**
  * The Report Builder (B4): Dataset → Columns → Filters → Rows → Split into columns by → Values → Calculated → Sort →
- * Chart → Save, with a preview of the real data when the user clicks Preview (POST /api/builder/preview), and Reset
- * (two confirmations) back to the defaults. Every rule is enforced
+ * Chart, with a preview of the real data when the user clicks Preview (POST /api/builder/preview), and Reset
+ * (two confirmations) back to the defaults. The title names itself from the choices (e.g. "Job Report This Year") until
+ * the user types their own; Save report, Excel and CSV sit next to Update preview. Every rule is enforced
  * server-side; the UI only offers valid choices and shows the server's plain-English problems.
  */
 
@@ -35,11 +36,11 @@ export type Def = {
 export type Initial = { id: string; name: string; description: string; visibility: "org" | "private"; definition: Def; canEdit: boolean } | null;
 type Preview = { state: "idle" | "loading" } | { state: "ok"; result: SlimResult; ms: number; dataAsOf: string | null } | { state: "error"; message: string; errors?: string[] };
 
-export const STEPS = ["dataset", "columns", "filters", "rows", "pivot", "values", "calculated", "sort", "chart", "save"] as const;
+export const STEPS = ["dataset", "columns", "filters", "rows", "pivot", "values", "calculated", "sort", "chart"] as const;
 export type Step = (typeof STEPS)[number];
 const STEP_TITLE: Record<Step, string> = {
   dataset: "What to report on", columns: "Columns", filters: "Filters", rows: "Group rows by", pivot: "Split into columns by",
-  values: "Values (totals)", calculated: "Calculated", sort: "Sort and limit", chart: "Chart", save: "Save",
+  values: "Values (totals)", calculated: "Calculated", sort: "Sort and limit", chart: "Chart",
 };
 
 const emptyDef = (dataset: string, fields: CatalogField[]): Def => ({
@@ -83,10 +84,14 @@ export default function Builder({ catalog, initial, openStep }: { catalog: Catal
   const [saving, setSaving] = useState(false);
   const [saveMsg, setSaveMsg] = useState<{ ok: boolean; text: string; errors?: string[] } | null>(null);
   const [dirty, setDirty] = useState(false);
+  const [named, setNamed] = useState(!!initial); // the user typed a title (saved reports keep theirs)
+  const [showDetails, setShowDetails] = useState(!!initial?.description);
+  const [downloading, setDownloading] = useState<string | null>(null);
   const [preview, setPreview] = useState<Preview>({ state: "idle" });
 
   const ds: CatalogDataset = catalog.datasets.find((d) => d.id === def.dataset) ?? firstDs;
   const byId = useMemo(() => new Map(ds.fields.map((f) => [f.id, f])), [ds]);
+  const title = named ? meta.name : autoTitle(def, ds);
   const label = (id: string) => byId.get(id)?.label ?? def.rowFormulas.find((r) => r.id === id)?.label ?? def.values.find((v) => v.id === id)?.label ?? def.summaryFormulas.find((s) => s.id === id)?.label ?? id;
   const update = (patch: Partial<Def>) => { setDef((d) => ({ ...d, ...patch })); setDirty(true); setSaveMsg(null); };
   const takenIds = () => new Set([...ds.fields.map((f) => f.id), ...def.values.map((v) => v.id), ...def.rowFormulas.map((r) => r.id), ...def.summaryFormulas.map((s) => s.id)]);
@@ -150,7 +155,7 @@ export default function Builder({ catalog, initial, openStep }: { catalog: Catal
   async function save(asNew: boolean) {
     setSaving(true); setSaveMsg(null);
     try {
-      const payload = { name: meta.name, description: meta.description, visibility: meta.visibility, definition: def };
+      const payload = { name: title, description: meta.description, visibility: meta.visibility, definition: def };
       const res = meta.id && !asNew
         ? await fetch(p(`/api/builder/templates/${meta.id}`), { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify(payload) })
         : await fetch(p("/api/builder/templates"), { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(payload) });
@@ -159,14 +164,42 @@ export default function Builder({ catalog, initial, openStep }: { catalog: Catal
       const t = body.template;
       setMeta({ id: t.id, name: t.name, description: t.description, visibility: t.visibility, canEdit: t.canEdit });
       setDirty(false);
-      setSaveMsg({ ok: true, text: asNew || !meta.id ? "Saved as a new report." : "Saved." });
+      setNamed(true);
+      setSaveMsg({ ok: true, text: asNew || !meta.id ? "Saved. It's on your home page under My reports." : "Saved." });
       window.history.replaceState(null, "", p(`/builder/${t.id}`));
+      void runPreview(); // saving builds the report
     } catch {
       setSaveMsg({ ok: false, text: "Couldn't save. Check your connection and try again." });
     } finally {
       setSaving(false);
     }
   }
+
+  async function download(format: "xlsx" | "csv") {
+    setDownloading(format); setSaveMsg(null);
+    try {
+      const res = await fetch(p(`/api/builder/export?format=${format}`), {
+        method: "POST", headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ name: title, description: meta.description, definition: forPreview(def), params: {} }),
+      });
+      if (!res.ok) {
+        const b = await res.json().catch(() => ({}));
+        setSaveMsg({ ok: false, text: b.error ?? "Couldn't download the report.", errors: b.errors });
+        return;
+      }
+      const name = /filename="([^"]+)"/.exec(res.headers.get("Content-Disposition") ?? "")?.[1] ?? `report.${format}`;
+      const url = URL.createObjectURL(await res.blob());
+      const a = Object.assign(document.createElement("a"), { href: url, download: name });
+      document.body.appendChild(a); a.click(); a.remove();
+      setTimeout(() => URL.revokeObjectURL(url), 10_000);
+    } catch {
+      setSaveMsg({ ok: false, text: "Couldn't download the report. Check your connection and try again." });
+    } finally {
+      setDownloading(null);
+    }
+  }
+  const canOverwrite = !!meta.id && meta.canEdit;
+  const busy = saving || preview.state === "loading";
 
   const summary: Record<Step, string> = {
     dataset: ds.label,
@@ -178,7 +211,6 @@ export default function Builder({ catalog, initial, openStep }: { catalog: Catal
     calculated: def.rowFormulas.length + def.summaryFormulas.length ? count(def.rowFormulas.length + def.summaryFormulas.length, "formula") : "None",
     sort: def.sort.length ? def.sort.map((s) => `${label(s.ref)}, ${DIR_LABEL[sortKind(s.ref, def, ds.fields)][s.dir].toLowerCase()}`).join("; ") + (def.topN ? `, top ${def.topN}` : "") : "Default",
     chart: def.chart ? `${def.chart.type === "bar" ? "Bar" : "Line"} chart` : "None",
-    save: meta.id ? (dirty ? "Unsaved changes" : "Saved") : "Not saved yet",
   };
 
   const editor = (s: Step) => {
@@ -192,7 +224,6 @@ export default function Builder({ catalog, initial, openStep }: { catalog: Catal
       case "calculated": return <CalculatedStep def={def} fields={ds.fields} update={update} takenIds={takenIds} />;
       case "sort": return <SortStep def={def} fields={ds.fields} label={label} update={update} />;
       case "chart": return <ChartStep def={def} update={update} />;
-      case "save": return <SaveStep meta={meta} setMeta={(m) => { setMeta(m); setDirty(true); }} saving={saving} msg={saveMsg} save={save} />;
     }
   };
 
@@ -200,7 +231,10 @@ export default function Builder({ catalog, initial, openStep }: { catalog: Catal
     <div style={{ display: "flex", gap: 20, alignItems: "flex-start", flexWrap: "wrap" }}>
       <div style={{ flex: "0 1 460px", minWidth: 320, display: "grid", gap: 8 }}>
         <div style={{ display: "flex", justifyContent: "space-between", alignItems: "baseline", gap: 8 }}>
-          <h1 style={{ fontSize: 20, margin: "0 0 4px" }}>{meta.name || "New report"}</h1>
+          <input aria-label="Report title" value={title} maxLength={120} placeholder={autoTitle(def, ds)}
+            onChange={(e) => { setMeta({ ...meta, name: e.target.value }); setNamed(e.target.value.trim() !== ""); setDirty(true); setSaveMsg(null); }}
+            title="Named from your choices until you type your own title"
+            style={{ fontSize: 20, fontWeight: 700, border: "1px solid transparent", borderBottom: "1px dashed #d0d5dd", borderRadius: 0, padding: "2px 0", flex: 1, minWidth: 0, background: "none", font: "inherit", fontFamily: "inherit" }} />
           <span style={{ display: "flex", gap: 12, alignItems: "baseline" }}>
             {meta.id && !dirty && <a href={p(`/my-reports/${meta.id}`)} style={btn("link")}>Open report →</a>}
             <button type="button" style={{ ...btn("link"), color: "#b42318" }} onClick={() => setConfirmReset(true)}>Reset</button>
@@ -212,6 +246,18 @@ export default function Builder({ catalog, initial, openStep }: { catalog: Catal
             <button type="button" style={btn("danger")} onClick={reset}>Yes, reset</button>
             <button type="button" style={btn()} onClick={() => setConfirmReset(false)}>Cancel</button>
           </div>
+        )}
+        <div style={{ display: "flex", gap: 12, alignItems: "center", flexWrap: "wrap", fontSize: 13 }}>
+          <select aria-label="Who can see it" style={input} value={meta.visibility} onChange={(e) => { setMeta({ ...meta, visibility: e.target.value as Meta["visibility"] }); setDirty(true); }}>
+            <option value="org">Shared with my company</option>
+            <option value="private">Only me</option>
+          </select>
+          {!showDetails && <button type="button" style={btn("link")} onClick={() => setShowDetails(true)}>+ Add a description</button>}
+          {!named && <span style={muted}>Named from your choices; type to rename.</span>}
+        </div>
+        {showDetails && (
+          <textarea aria-label="Description" placeholder="Description (optional): shown under the title and in exports" style={{ ...input, minHeight: 44, fontFamily: "inherit" }}
+            value={meta.description} maxLength={2000} onChange={(e) => { setMeta({ ...meta, description: e.target.value }); setDirty(true); }} />
         )}
         {!meta.canEdit && <div style={noteBox}>A colleague created this report. You can change it here and save your own copy.</div>}
         {STEPS.map((s, i) => (
@@ -232,11 +278,23 @@ export default function Builder({ catalog, initial, openStep }: { catalog: Catal
           <div style={{ fontWeight: 600 }}>Preview <span style={{ ...muted, fontWeight: 400 }}>on your latest data</span></div>
           <span style={{ display: "flex", gap: 10, alignItems: "center" }}>
             <span style={muted}>{preview.state === "loading" ? "Building…" : preview.state === "ok" && !stale ? `${preview.ms} ms` : ""}</span>
-            <button type="button" disabled={preview.state === "loading"} style={btn("primary", preview.state === "loading")} onClick={() => runPreview()}>
+            <button type="button" disabled={preview.state === "loading"} style={btn("plain", preview.state === "loading")} onClick={() => runPreview()}>
               {preview.state === "idle" ? "Preview" : "Update preview"}
             </button>
+            <button type="button" disabled={busy} style={btn("primary", busy)} onClick={() => save(!canOverwrite && !!meta.id)}>
+              {saving ? "Saving…" : meta.id && !canOverwrite ? "Save my copy" : "Save report"}
+            </button>
+            <button type="button" disabled={!!downloading} style={btn("plain", !!downloading)} onClick={() => download("xlsx")}>{downloading === "xlsx" ? "Preparing…" : "Excel"}</button>
+            <button type="button" disabled={!!downloading} style={btn("plain", !!downloading)} onClick={() => download("csv")}>{downloading === "csv" ? "Preparing…" : "CSV"}</button>
           </span>
         </div>
+        {canOverwrite && <div style={{ textAlign: "right", marginTop: -6 }}><button type="button" disabled={busy} style={btn("link", busy)} onClick={() => save(true)}>Save as a new report</button></div>}
+        {saveMsg && (saveMsg.ok ? <div style={{ color: "#067647", fontSize: 13 }}>{saveMsg.text}{meta.id && <> <a href={p(`/my-reports/${meta.id}`)} style={btn("link")}>Open report →</a></>}</div> : (
+          <div style={errorBox}>
+            <div style={{ fontWeight: 600 }}>{saveMsg.text}</div>
+            {saveMsg.errors && <ul style={{ margin: "6px 0 0", paddingLeft: 18 }}>{saveMsg.errors.map((e, i) => <li key={i}>{e}</li>)}</ul>}
+          </div>
+        ))}
         {preview.state === "idle" && (
           <div style={{ ...card, ...muted, textAlign: "center", padding: 32 }}>Choose what to report on, columns, filters and groupings, then click <b>Preview</b> to see the report.</div>
         )}
@@ -679,32 +737,23 @@ function ChartStep({ def, update }: { def: Def; update: (p: Partial<Def>) => voi
 }
 
 type Meta = { id: string | null; name: string; description: string; visibility: "org" | "private"; canEdit: boolean };
-function SaveStep({ meta, setMeta, saving, msg, save }: {
-  meta: Meta; setMeta: (m: Meta) => void; saving: boolean; msg: { ok: boolean; text: string; errors?: string[] } | null; save: (asNew: boolean) => void;
-}) {
-  const canOverwrite = !!meta.id && meta.canEdit;
-  return (
-    <>
-      <label style={{ display: "grid", gap: 4, fontSize: 13 }}>Name
-        <input style={input} value={meta.name} maxLength={120} placeholder="e.g. Open bids by owner" onChange={(e) => setMeta({ ...meta, name: e.target.value })} />
-      </label>
-      <label style={{ display: "grid", gap: 4, fontSize: 13 }}>Description <span style={muted}>(optional)</span>
-        <textarea style={{ ...input, minHeight: 50, fontFamily: "inherit" }} value={meta.description} maxLength={2000} onChange={(e) => setMeta({ ...meta, description: e.target.value })} />
-      </label>
-      <div style={{ display: "grid", gap: 4, fontSize: 13 }}>
-        <label style={{ display: "flex", gap: 6 }}><input type="radio" checked={meta.visibility === "org"} onChange={() => setMeta({ ...meta, visibility: "org" })} />Shared with my company <span style={muted}>(colleagues can run and copy it; only you can change it)</span></label>
-        <label style={{ display: "flex", gap: 6 }}><input type="radio" checked={meta.visibility === "private"} onChange={() => setMeta({ ...meta, visibility: "private" })} />Only me</label>
-      </div>
-      <div style={{ display: "flex", gap: 8 }}>
-        {(canOverwrite || !meta.id) && <button type="button" disabled={saving} style={btn("primary", saving)} onClick={() => save(false)}>{saving ? "Saving…" : "Save"}</button>}
-        {meta.id && <button type="button" disabled={saving} style={btn(canOverwrite ? "plain" : "primary", saving)} onClick={() => save(true)}>{canOverwrite ? "Save as a new report" : "Save as my copy"}</button>}
-      </div>
-      {msg && (msg.ok ? <div style={{ color: "#067647", fontSize: 13 }}>{msg.text}</div> : (
-        <div style={errorBox}>
-          <div style={{ fontWeight: 600 }}>{msg.text}</div>
-          {msg.errors && <ul style={{ margin: "6px 0 0", paddingLeft: 18 }}>{msg.errors.map((e, i) => <li key={i}>{e}</li>)}</ul>}
-        </div>
-      ))}
-    </>
-  );
+
+/** The title a report gets until the user types one: "{Record} Report", plus the date range when a date filter is set (e.g. "Job Report This Year"). */
+export function autoTitle(def: Pick<Def, "dataset" | "filters">, ds: { label: string; fields: CatalogField[] }): string {
+  const noun = ds.label.replace(/s$/, "");
+  const fmt = (d: string) => { const [y, m, dd] = d.split("-").map(Number); return y && m && dd ? `${["Jan","Feb","Mar","Apr","May","Jun","Jul","Aug","Sep","Oct","Nov","Dec"][m - 1]} ${dd}, ${y}` : d; };
+  const cap = (x: string) => x.replace(/\b\w/g, (c) => c.toUpperCase());
+  let when = "";
+  for (const f of def.filters) {
+    if (ds.fields.find((x) => x.id === f.field)?.type !== "date" || f.value == null) continue;
+    if (f.op === "preset") {
+      const v = f.value as { preset?: string; n?: number };
+      const l = v.preset ? PRESET_LABEL[v.preset] : undefined;
+      if (l) { when = cap(v.n != null ? l.replace("N", String(v.n)) : l); break; }
+    } else if (f.op === "between" && Array.isArray(f.value)) {
+      const [a, b] = f.value as string[];
+      if (a && b) { when = `${fmt(a)} – ${fmt(b)}`; break; }
+    }
+  }
+  return [`${noun} Report`, when].filter(Boolean).join(" ");
 }
