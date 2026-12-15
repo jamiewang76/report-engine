@@ -4,7 +4,7 @@ import { getCatalog } from "@/lib/builder/service";
 import type { Store } from "@/lib/store/types";
 import type { ReactElement } from "react";
 import { validateTemplate } from "@/lib/builder/template";
-import Builder, { forPreview, sortKind, STEPS, type Def } from "./Builder";
+import Builder, { choosePivot, forPreview, sortKind, STEPS, type Def } from "./Builder";
 import ResultView from "./ResultView";
 import type { Catalog } from "./ui";
 import { runTemplate } from "@/lib/builder/engine";
@@ -135,5 +135,18 @@ describe("builder UI", () => {
     expect(html).toContain("Oldest to newest");
     expect(html).toContain("Newest to oldest");
     expect(html).not.toContain("Z–A");
+  });
+
+  it("picking Split into columns with no values adds a Count, so the report runs straight away", async () => {
+    const cat = await catalog();
+    const f = cat.datasets.find((d) => d.id === "invoices")!.fields;
+    const bare: Def = { ...DEF, values: [], summaryFormulas: [], sort: [], topN: undefined, chart: undefined, groupBy: [] };
+    const next = { ...bare, ...choosePivot(bare, "invoice_date", f, () => new Set()) };
+    expect(next.pivot).toEqual({ field: "invoice_date", bucket: "month" });
+    expect(next.values).toEqual([{ id: "count", agg: "count", label: "Count" }]);
+    expect(validateTemplate(forPreview(next)).ok).toBe(true);
+    // existing values are kept; clearing the pivot leaves values alone
+    expect(choosePivot(DEF, "status", f, () => new Set())).toEqual({ pivot: { field: "status", bucket: undefined } });
+    expect(choosePivot(DEF, undefined, f, () => new Set())).toEqual({ pivot: undefined });
   });
 });

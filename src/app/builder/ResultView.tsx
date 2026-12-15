@@ -6,7 +6,7 @@ import { card, isNumeric, muted, noteBox, recordUrl, show } from "./ui";
 /**
  * Renders a Report Builder result (the JSON from run/preview): totals strip, grouped table and the matching records.
  * Grouped with columns: one table; the lowest groups open to list their records under the report's columns.
- * With columns across the top (pivot): the grouped table, and the records listed separately below.
+ * With split into columns (pivot): the grouped table, and the records listed separately below.
  * Used by the builder's preview and the report page.
  */
 

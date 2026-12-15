@@ -341,7 +341,7 @@ export function runTemplate(input: EngineInput): EngineResult {
     } else {
       if (seen.size > limits.maxTextPivotValues) {
         return { status: "pivot_too_wide", rowCount: recs.length,
-          message: `"${byId.get(p.field)!.label}" has ${seen.size} different values; columns across the top allow at most ${limits.maxTextPivotValues}. Filter it or choose another field.` };
+          message: `"${byId.get(p.field)!.label}" has ${seen.size} different values; split-into-columns allows at most ${limits.maxTextPivotValues}. Filter it or choose another field.` };
       }
       pivotCols = [...seen].map(([key, label]) => ({ key, label })).sort((a, b) => a.label.localeCompare(b.label, "en", { sensitivity: "base", numeric: true }));
     }

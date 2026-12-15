@@ -9,7 +9,7 @@ import {
 } from "./ui";
 
 /**
- * The Report Builder (B4): Dataset → Columns → Filters → Rows → Columns across the top → Values → Calculated → Sort →
+ * The Report Builder (B4): Dataset → Columns → Filters → Rows → Split into columns by → Values → Calculated → Sort →
  * Chart → Save, with a preview of the real data when the user clicks Preview (POST /api/builder/preview), and Reset
  * (two confirmations) back to the defaults. Every rule is enforced
  * server-side; the UI only offers valid choices and shows the server's plain-English problems.
@@ -37,7 +37,7 @@ type Preview = { state: "idle" | "loading" } | { state: "ok"; result: SlimResult
 export const STEPS = ["dataset", "columns", "filters", "rows", "pivot", "values", "calculated", "sort", "chart", "save"] as const;
 export type Step = (typeof STEPS)[number];
 const STEP_TITLE: Record<Step, string> = {
-  dataset: "What to report on", columns: "Columns", filters: "Filters", rows: "Group rows by", pivot: "Columns across the top",
+  dataset: "What to report on", columns: "Columns", filters: "Filters", rows: "Group rows by", pivot: "Split into columns by",
   values: "Values (totals)", calculated: "Calculated", sort: "Sort and limit", chart: "Chart", save: "Save",
 };
 
@@ -186,7 +186,7 @@ export default function Builder({ catalog, initial, openStep }: { catalog: Catal
       case "columns": return <ColumnsStep def={def} fields={ds.fields} label={label} update={update} />;
       case "filters": return <FiltersStep def={def} fields={ds.fields} update={update} />;
       case "rows": return <RowsStep def={def} fields={ds.fields} update={update} />;
-      case "pivot": return <PivotStep def={def} fields={ds.fields} update={update} />;
+      case "pivot": return <PivotStep def={def} fields={ds.fields} update={update} takenIds={takenIds} />;
       case "values": return <ValuesStep def={def} fields={ds.fields} update={update} takenIds={takenIds} />;
       case "calculated": return <CalculatedStep def={def} fields={ds.fields} update={update} takenIds={takenIds} />;
       case "sort": return <SortStep def={def} fields={ds.fields} label={label} update={update} />;
@@ -469,18 +469,25 @@ function RowsStep({ def, fields, update }: { def: Def; fields: CatalogField[]; u
   );
 }
 
-function PivotStep({ def, fields, update }: { def: Def; fields: CatalogField[]; update: (p: Partial<Def>) => void }) {
+/** A pivot cell must hold a number, so picking a pivot with no values adds a Count (changeable in step 6). */
+export function choosePivot(def: Def, id: string | undefined, fields: CatalogField[], takenIds: () => Set<string>): Partial<Def> {
+  if (!id) return { pivot: undefined };
+  const pivot = { field: id, bucket: fields.find((f) => f.id === id)?.type === "date" ? "month" : undefined };
+  return def.values.length ? { pivot } : { pivot, values: [{ id: makeId("count", takenIds()), agg: "count", label: "Count" }] };
+}
+
+function PivotStep({ def, fields, update, takenIds }: { def: Def; fields: CatalogField[]; update: (p: Partial<Def>) => void; takenIds: () => Set<string> }) {
   const byId = new Map(fields.map((f) => [f.id, f]));
   const groupFields = new Set(def.groupBy.map((g) => g.field));
   return (
     <>
-      <div style={muted}>Turns a field into columns, like a spreadsheet pivot table. Example: group rows by Customer, choose Invoice date by month here, and add Sum of Total: you get one row per customer and one column per month (Jan, Feb, Mar…), each showing that customer's total for that month, plus a Total column. Dates: months, quarters or years.</div>
+      <div style={muted}>Splits each row's numbers into columns, like a spreadsheet pivot table. Example: group rows by Customer, split into columns by Invoice date by month, and use Sum of Total in step 6: one row per customer, one column per month (Jan, Feb, Mar…), plus a Total column. Each column shows a number from step 6, so a Count is added for you if you have none (change it to Sum of Total, etc.). To list records under each month instead, use “Group rows by” (step 4).</div>
       <div style={{ display: "flex", gap: 6 }}>
         <FieldSelect fields={fields} value={def.pivot?.field} allowNone="None" filter={(f) => f.pivotable && !groupFields.has(f.id)}
-          onChange={(id) => update({ pivot: id ? { field: id, bucket: byId.get(id)?.type === "date" ? "month" : undefined } : undefined })} />
+          onChange={(id) => update(choosePivot(def, id || undefined, fields, takenIds))} />
         {def.pivot && <BucketSelect field={byId.get(def.pivot.field)} buckets={PIVOT_BUCKETS} value={def.pivot.bucket} onChange={(bucket) => update({ pivot: { ...def.pivot!, bucket } })} />}
       </div>
-      {def.pivot && !def.values.length && <div style={noteBox}>Add a value (step 6) to fill the columns.</div>}
+      {def.pivot && !def.values.length && <div style={noteBox}>Each column needs a number to show. Add a value in step 6 (e.g. Count or Sum of Total).</div>}
     </>
   );
 }
@@ -638,7 +645,7 @@ function SortStep({ def, fields, label, update }: { def: Def; fields: CatalogFie
 
 function ChartStep({ def, update }: { def: Def; update: (p: Partial<Def>) => void }) {
   const choices = [...def.values.map((v) => ({ id: v.id, label: v.label ?? v.id })), ...def.summaryFormulas.map((s) => ({ id: s.id, label: s.label }))];
-  if (!def.groupBy.length && !def.pivot) return <div style={muted}>Add a row grouping or columns across the top to chart this report.</div>;
+  if (!def.groupBy.length && !def.pivot) return <div style={muted}>Add a row grouping or split into columns to chart this report.</div>;
   if (!choices.length) return <div style={muted}>Add a value to chart.</div>;
   const chart = def.chart;
   return (

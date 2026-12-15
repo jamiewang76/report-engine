@@ -310,17 +310,17 @@ describe("template validation: invalid definitions name the problem", () => {
       'Columns: "Invoice #" added more than once',
       'Row grouping 1: "Total" can\'t be grouped (only text, date and yes/no fields)',
       'Row grouping 2: choose how to group "Invoice date" (day, week, month, quarter or year)',
-      'Columns across the top: "Status" isn\'t a date, so it can\'t be split by month',
-      "Columns across the top: add at least one value (e.g. a sum or count) to show in the columns",
+      'Split into columns by: "Status" isn\'t a date, so it can\'t be split by month',
+      "Split into columns by: add at least one value (e.g. a sum or count) to show in the columns",
       'Sort 1: "Tax" isn\'t a column, value, summary formula or grouping in this report',
       'Chart: "nope" isn\'t a value or summary formula',
     ]));
     expect(errs({ dataset: "invoices", columns: [{ ref: "number" }], topN: 5 })).toEqual(["Top N needs a sort (which rows are the top ones?)"]);
     expect(errs({ dataset: "invoices" })).toEqual(["Add at least one column or value"]);
     expect(errs({ dataset: "invoices", values: [{ id: "n", agg: "count" }], groupBy: [{ field: "status" }], pivot: { field: "status" } }))
-      .toEqual(['Columns across the top: "Status" is already a row grouping']);
+      .toEqual(['Split into columns by: "Status" is already a row grouping']);
     expect(errs({ dataset: "invoices", values: [{ id: "n", agg: "count" }], chart: { type: "bar", values: ["n"] } }))
-      .toEqual(["Chart: add a row grouping or columns across the top to chart"]);
+      .toEqual(["Chart: add a row grouping or split into columns to chart"]);
   });
 });
 

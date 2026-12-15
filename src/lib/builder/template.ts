@@ -253,14 +253,14 @@ export function validateTemplate(input: unknown, customFields: readonly CustomFi
     groupFields.add(g.field);
   });
   if (t.pivot) {
-    const f = field(t.pivot.field, "Columns across the top");
+    const f = field(t.pivot.field, "Split into columns by");
     if (f) {
-      if (!canPivot(f)) errors.push(`Columns across the top: ${name(f)} can't be used (only text, date and yes/no fields)`);
-      if (f.type === "date" && !t.pivot.bucket) errors.push(`Columns across the top: choose month, quarter or year for ${name(f)}`);
-      if (f.type !== "date" && t.pivot.bucket) errors.push(`Columns across the top: ${name(f)} isn't a date, so it can't be split by ${t.pivot.bucket}`);
-      if (groupFields.has(t.pivot.field)) errors.push(`Columns across the top: ${name(f)} is already a row grouping`);
+      if (!canPivot(f)) errors.push(`Split into columns by: ${name(f)} can't be used (only text, date and yes/no fields)`);
+      if (f.type === "date" && !t.pivot.bucket) errors.push(`Split into columns by: choose month, quarter or year for ${name(f)}`);
+      if (f.type !== "date" && t.pivot.bucket) errors.push(`Split into columns by: ${name(f)} isn't a date, so it can't be split by ${t.pivot.bucket}`);
+      if (groupFields.has(t.pivot.field)) errors.push(`Split into columns by: ${name(f)} is already a row grouping`);
     }
-    if (!t.values.length) errors.push("Columns across the top: add at least one value (e.g. a sum or count) to show in the columns");
+    if (!t.values.length) errors.push("Split into columns by: add at least one value (e.g. a sum or count) to show in the columns");
   }
 
   if (!t.columns.length && !t.values.length) errors.push("Add at least one column or value");
@@ -273,7 +273,7 @@ export function validateTemplate(input: unknown, customFields: readonly CustomFi
   });
   if (t.topN && !t.sort.length) errors.push("Top N needs a sort (which rows are the top ones?)");
   if (t.chart) {
-    if (!t.groupBy.length && !t.pivot) errors.push("Chart: add a row grouping or columns across the top to chart");
+    if (!t.groupBy.length && !t.pivot) errors.push("Chart: add a row grouping or split into columns to chart");
     for (const id of t.chart.values) if (!valueIds.has(id) && !summaryIds.has(id)) errors.push(`Chart: "${id}" isn't a value or summary formula`);
   }
 
