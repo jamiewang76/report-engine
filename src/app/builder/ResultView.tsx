@@ -16,6 +16,8 @@ type Row = Record<string, unknown>;
 const th: React.CSSProperties = { textAlign: "left", padding: "6px 10px", borderBottom: "1px solid #e4e7ec", fontSize: 12, color: "#475467", fontWeight: 600, whiteSpace: "nowrap", background: "#f9fafb", position: "sticky", top: 0 };
 const td: React.CSSProperties = { padding: "5px 10px", borderBottom: "1px solid #f2f4f7", fontSize: 13, whiteSpace: "nowrap" };
 const num: React.CSSProperties = { textAlign: "right", fontVariantNumeric: "tabular-nums" };
+/** First column stays put when the table scrolls sideways (group names, "Total"). */
+const stick = (bg = "#fff"): React.CSSProperties => ({ position: "sticky", left: 0, background: bg, zIndex: 1, boxShadow: "inset -1px 0 0 #eaecf0" });
 const SEP = "\u0001";
 
 function Val({ format, v, bold }: { format: string; v: unknown; bold?: boolean }) {
@@ -55,6 +57,10 @@ export default function ResultView({ result: r, rowNoun = { one: "record", many:
   const pivotCols = r.pivot?.columns ?? [];
   const vals = r.values;
   const cols = inline ? r.columns : [];
+  const hasRecordCount = vals.some((v) => v.recordCount); // the user added a plain Count: don't show a second one
+  const countCol = !r.pivot && !hasRecordCount;
+  const oneHeader = !!r.pivot && vals.length === 1; // one value: its name is on the tile, so months need just one header row
+  const canExpand = inline || r.groups.some((g) => g.children.length > 0);
   const toggle = (k: string) => setOpen((s) => { const n = new Set(s); if (n.has(k)) n.delete(k); else n.add(k); return n; });
   const allKeys = () => {
     const keys: string[] = [];
@@ -68,7 +74,7 @@ export default function ResultView({ result: r, rowNoun = { one: "record", many:
   const summaryCells = (g: { values: ValueCells; cells?: Record<string, ValueCells>; count: number }, bold = false) => (
     <>
       {cols.length > 0 && <td style={td} colSpan={cols.length} />}
-      {!r.pivot && <Val format="number" v={g.count} bold={bold} />}
+      {countCol && <Val format="number" v={g.count} bold={bold} />}
       {pivotCols.map((c) => <Fragment key={c.key}>{valueCells(g.cells?.[c.key], bold)}</Fragment>)}
       {valueCells(g.values, bold)}
     </>
@@ -82,7 +88,7 @@ export default function ResultView({ result: r, rowNoun = { one: "record", many:
     const isOpen = open.has(id);
     const out: React.ReactNode[] = [
       <tr key={id} style={{ background: !leaf ? "#fcfcfd" : undefined }}>
-        <td style={{ ...td, paddingLeft: 10 + g.level * 18, fontWeight: expandable ? 600 : 400 }}>
+        <td style={{ ...td, ...stick(!leaf ? "#fcfcfd" : "#fff"), paddingLeft: 10 + g.level * 18, fontWeight: expandable ? 600 : 400 }}>
           {expandable ? (
             <button type="button" onClick={() => toggle(id)} aria-expanded={isOpen} style={{ border: "none", background: "none", cursor: "pointer", padding: 0, font: "inherit", color: "inherit" }}>
               <span style={{ display: "inline-block", width: 14, color: "#667085" }}>{isOpen ? "▾" : "▸"}</span>{g.label}
@@ -96,13 +102,13 @@ export default function ResultView({ result: r, rowNoun = { one: "record", many:
     if (isOpen && leaf && inline) {
       records.forEach((row, i) => out.push(
         <tr key={`${id}#${i}`}>
-          <td style={td} />
+          <td style={{ ...td, ...stick() }} />
           {cols.map((c) => <RecordCell key={c.ref} c={c} row={row} />)}
-          <td style={td} colSpan={1 + vals.length} />
+          <td style={td} colSpan={(countCol ? 1 : 0) + vals.length} />
         </tr>,
       ));
       if (records.length < g.count) out.push(
-        <tr key={`${id}#more`}><td style={td} /><td colSpan={cols.length + 1 + vals.length} style={{ ...td, ...muted }}>
+        <tr key={`${id}#more`}><td style={{ ...td, ...stick() }} /><td colSpan={cols.length + (countCol ? 1 : 0) + vals.length} style={{ ...td, ...muted }}>
           {records.length ? `${g.count - records.length} more` : `${g.count} ${g.count === 1 ? rowNoun.one : rowNoun.many}`} not shown in the preview (it lists the first {r.preview.length.toLocaleString("en-US")}). Download to get them all.
         </td></tr>,
       );
@@ -110,11 +116,12 @@ export default function ResultView({ result: r, rowNoun = { one: "record", many:
     return out;
   });
 
-  const headTop = r.pivot ? 29 : 0;
+  const headTop = r.pivot && !oneHeader ? 29 : 0;
+  const firstHead = r.groupLabels.join(" → ") || r.pivot?.label;
   return (
     <div style={{ display: "grid", gap: 12, minWidth: 0 }}>
       <div style={{ display: "flex", gap: 10, flexWrap: "wrap" }}>
-        <Tile label={`Matching ${rowNoun.many}`} text={show("number", r.rowCount).text} />
+        {!hasRecordCount && <Tile label={`Matching ${rowNoun.many}`} text={show("number", r.rowCount).text} />}
         {vals.map((v) => <Tile key={v.id} label={v.label} text={show(v.format, r.totals[v.id]).text} />)}
       </div>
 
@@ -122,8 +129,8 @@ export default function ResultView({ result: r, rowNoun = { one: "record", many:
 
       {grouped && (
         <div style={{ ...card, padding: 0, overflow: "auto", maxHeight }}>
-          {r.groups.length > 0 && (
-            <div style={{ ...muted, padding: "6px 10px", display: "flex", gap: 12, borderBottom: "1px solid #f2f4f7" }}>
+          {canExpand && (
+            <div style={{ ...muted, padding: "6px 10px", display: "flex", gap: 12, borderBottom: "1px solid #f2f4f7", position: "sticky", left: 0 }}>
               <button type="button" style={linkBtn} onClick={() => setOpen(new Set(allKeys()))}>Expand all</button>
               <button type="button" style={linkBtn} onClick={() => setOpen(new Set())}>Collapse all</button>
               {inline && <span>Open a group to see its {rowNoun.many}.</span>}
@@ -133,23 +140,25 @@ export default function ResultView({ result: r, rowNoun = { one: "record", many:
             <thead>
               {r.pivot && (
                 <tr>
-                  <th style={th} />
+                  <th style={{ ...th, ...stick("#f9fafb"), zIndex: 2 }}>{oneHeader ? firstHead : null}</th>
                   {pivotCols.map((c) => <th key={c.key} colSpan={Math.max(vals.length, 1)} style={{ ...th, ...num, borderLeft: "1px solid #e4e7ec" }}>{c.label}</th>)}
                   <th colSpan={Math.max(vals.length, 1)} style={{ ...th, ...num, borderLeft: "1px solid #e4e7ec" }}>Total</th>
                 </tr>
               )}
-              <tr>
-                <th style={{ ...th, top: headTop }}>{r.groupLabels.join(" → ") || r.pivot?.label}</th>
-                {cols.map((c) => <th key={c.ref} style={{ ...th, ...(isNumeric(c.format) ? num : {}) }}>{c.label}</th>)}
-                {!r.pivot && <th style={{ ...th, ...num }}>Count</th>}
-                {[...pivotCols.map((c) => c.key), "__total"].filter((k) => r.pivot || k === "__total").flatMap((k) =>
-                  vals.map((v: OutValue) => <th key={`${k}:${v.id}`} style={{ ...th, ...num, top: headTop }}>{v.label}</th>))}
-              </tr>
+              {!oneHeader && (
+                <tr>
+                  <th style={{ ...th, ...stick("#f9fafb"), zIndex: 2, top: headTop }}>{firstHead}</th>
+                  {cols.map((c) => <th key={c.ref} style={{ ...th, ...(isNumeric(c.format) ? num : {}) }}>{c.label}</th>)}
+                  {countCol && <th style={{ ...th, ...num }}>Count</th>}
+                  {[...pivotCols.map((c) => c.key), "__total"].filter((k) => r.pivot || k === "__total").flatMap((k) =>
+                    vals.map((v: OutValue) => <th key={`${k}:${v.id}`} style={{ ...th, ...num, top: headTop }}>{v.label}</th>))}
+                </tr>
+              )}
             </thead>
             <tbody>{r.groups.length ? groupRows(r.groups, []) : null}</tbody>
             <tfoot>
               <tr style={{ background: "#f2f4f7" }}>
-                <td style={{ ...td, fontWeight: 700 }}>Total</td>
+                <td style={{ ...td, ...stick("#f2f4f7"), fontWeight: 700 }}>Total</td>
                 {summaryCells({ values: r.totals, cells: r.pivot?.totals, count: r.rowCount }, true)}
               </tr>
             </tfoot>

@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { dateInTimeZone } from "@/lib/reports/format";
 import type { CacheRow } from "./catalog";
-import { BLANK_KEY, dateBucket, presetRange, runTemplate, type EngineGroup, type EngineInput } from "./engine";
+import { BLANK_KEY, dateBucket, presetRange, runTemplate, sharePreview, type EngineGroup, type EngineInput } from "./engine";
 import { SCHEMA_VERSION, validateTemplate } from "./template";
 
 /**
@@ -452,5 +452,43 @@ describe("percents", () => {
     expect(r.rowCount).toBe(2);
     expect(r.totals).toEqual({ lo: 0.5, hi: 0.9 });
     expect(r.preview.map((x) => x.win_probability)).toEqual([0.5, 0.9]);
+  });
+});
+
+describe("grouped preview shares the row cap across groups", () => {
+  const g = (key: string, count: number, children: EngineGroup[] = []): EngineGroup =>
+    ({ key, label: key, level: 0, count, values: {}, children }) as EngineGroup;
+  const rows = (path: string[], n: number) => Array.from({ length: n }, (_, i) => ({ _id: `${path.join("/")}#${i}`, __g: path }));
+
+  it("every group gets records, in group order, within the cap", () => {
+    // a big group first would have used the whole cap before; now the small groups after it show too
+    const groups = [g("A", 0, [g("big", 20), g("one", 1)]), g("B", 0, [g("two", 2)])];
+    const detail = [...rows(["A", "big"], 20), ...rows(["B", "two"], 2), ...rows(["A", "one"], 1)];
+    const p = sharePreview(groups, detail, 10);
+    expect(p).toHaveLength(10);
+    expect(p.filter((r) => (r.__g as string[])[1] === "one")).toHaveLength(1);
+    expect(p.filter((r) => (r.__g as string[])[1] === "two")).toHaveLength(2);
+    expect(p.filter((r) => (r.__g as string[])[1] === "big").map((r) => r._id)).toEqual(rows(["A", "big"], 7).map((r) => r._id)); // keeps sort order
+  });
+
+  it("under the cap everything shows; groups cut by Top N are left out", () => {
+    const detail = [...rows(["x"], 3), ...rows(["y"], 2)];
+    expect(sharePreview([g("x", 3), g("y", 2)], detail, 500)).toHaveLength(5);
+    expect(sharePreview([g("y", 2)], detail, 500).map((r) => r._id)).toEqual(["y#0", "y#1"]);
+  });
+
+  it("more groups than the cap: one record each for the first groups", () => {
+    const gs = Array.from({ length: 5 }, (_, i) => g(`k${i}`, 2));
+    const detail = gs.flatMap((x) => rows([x.key], 2));
+    expect(sharePreview(gs, detail, 3).map((r) => r._id)).toEqual(["k0#0", "k1#0", "k2#0"]);
+  });
+
+  it("a plain record Count is flagged so the page doesn't show a second Count", () => {
+    const v = validateTemplate({ schemaVersion: 1, dataset: "invoices", groupBy: [{ field: "status" }], values: [
+      { id: "n", agg: "count" }, { id: "paid", agg: "count", where: [{ field: "status", op: "any_of", value: ["Paid"] }] }] });
+    if (!v.ok) throw new Error(v.errors.join("; "));
+    const r = runTemplate({ def: v.value, fields: v.fields, orgId: "o1", rows: [], asOf: "2026-06-15" });
+    if (r.status !== "ok") throw new Error(r.status);
+    expect(r.values.map((x) => !!x.recordCount)).toEqual([true, false]);
   });
 });

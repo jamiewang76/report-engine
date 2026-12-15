@@ -47,7 +47,7 @@ export type EngineGroup = {
   children: EngineGroup[];
 };
 export type OutColumn = { ref: string; label: string; format: "money" | "number" | "percent" | "date" | "text" | "boolean" | "tags"; link?: string };
-export type OutValue = { id: string; label: string; format: "money" | "number" | "percent" | "date"; summary: boolean };
+export type OutValue = { id: string; label: string; format: "money" | "number" | "percent" | "date"; summary: boolean; /** A plain count of records (no field, no "only where"): equals the group's record count. */ recordCount?: boolean };
 
 export type EngineResult =
   | { status: "too_many_rows" | "pivot_too_wide"; message: string; rowCount: number }
@@ -124,6 +124,34 @@ export function dateBucket(d: string, bucket: string): { key: string; label: str
     case "year": return { key: y, label: y };
     default: throw new Error(`Unknown bucket ${bucket}`);
   }
+}
+
+/**
+ * Grouped preview: share the row cap fairly across the lowest-level groups (in display order) so every group
+ * shows some of its records, instead of the first N records in sort order leaving later groups empty.
+ * Rows keep their sort order within a group; groups cut by Top N are left out.
+ */
+export function sharePreview(groups: EngineGroup[], detail: Record<string, unknown>[], cap: number): Record<string, unknown>[] {
+  const order: string[] = [];
+  const walk = (nodes: EngineGroup[], path: string[]) => {
+    for (const n of nodes) n.children.length ? walk(n.children, [...path, n.key]) : order.push([...path, n.key].join("\u0001"));
+  };
+  walk(groups, []);
+  const byLeaf = new Map<string, Record<string, unknown>[]>(order.map((k) => [k, []]));
+  for (const r of detail) byLeaf.get((r.__g as string[]).join("\u0001"))?.push(r);
+  const sizes = order.map((k) => byLeaf.get(k)!.length);
+  // largest per-group share k with Σ min(size, k) ≤ cap, then hand out the remainder one each in group order
+  let lo = 0, hi = Math.max(0, ...sizes);
+  const used = (k: number) => sizes.reduce((s, n) => s + Math.min(n, k), 0);
+  while (lo < hi) { const mid = Math.ceil((lo + hi) / 2); if (used(mid) <= cap) lo = mid; else hi = mid - 1; }
+  let spare = cap - used(lo);
+  const out: Record<string, unknown>[] = [];
+  order.forEach((k, i) => {
+    let take = Math.min(sizes[i], lo);
+    if (spare > 0 && sizes[i] > take) { take++; spare--; }
+    out.push(...byLeaf.get(k)!.slice(0, take));
+  });
+  return out;
 }
 
 /** Every bucket from the first to the last key (pivot columns without gaps). */
@@ -419,19 +447,20 @@ export function runTemplate(input: EngineInput): EngineResult {
       const fmt = v.format ?? (v.agg === "count" || v.agg === "count_distinct" ? "number" : t === "money" ? "money" : t === "percent" ? "percent" : t === "date" ? "date" : "number");
       const fl = v.field ? (byId.get(v.field)?.label ?? def.rowFormulas.find((x) => x.id === v.field)?.label ?? v.field) : null;
       const auto = v.agg === "count" && !fl ? "Count" : `${{ sum: "Sum", count: "Count", count_distinct: "Distinct", avg: "Average", min: "Min", max: "Max" }[v.agg]} of ${fl}`;
-      return { id: v.id, label: v.label ?? auto, format: fmt as OutValue["format"], summary: false };
+      return { id: v.id, label: v.label ?? auto, format: fmt as OutValue["format"], summary: false, ...(v.agg === "count" && !v.field && !v.where?.length ? { recordCount: true } : {}) };
     }),
     ...def.summaryFormulas.map((sf) => ({ id: sf.id, label: sf.label, format: (sf.format === "text" ? "number" : sf.format) as OutValue["format"], summary: true })),
   ];
 
   const pivotTotals = pivotCells(recs);
+  const preview = def.groupBy.length ? sharePreview(groups, detail, limits.previewRows) : detail.slice(0, limits.previewRows);
   return {
     status: "ok",
     rowCount: recs.length,
     columns,
     rows: detail,
-    preview: detail.slice(0, limits.previewRows),
-    truncated: detail.length > limits.previewRows,
+    preview,
+    truncated: detail.length > preview.length,
     values,
     groupLabels: def.groupBy.map((g) => byId.get(g.field)!.label + (g.bucket ? ` (${g.bucket})` : "")),
     groups,

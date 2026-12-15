@@ -9,5 +9,7 @@ const nextConfig = {
   basePath,
   // Enables forbidden() so /admin pages return a real 403 (rendered by src/app/forbidden.tsx).
   experimental: { authInterrupts: true },
+  // NEXT_DIST_DIR lets a check build run without clobbering a running dev server's .next folder.
+  distDir: process.env.NEXT_DIST_DIR || ".next",
 };
 export default nextConfig;
