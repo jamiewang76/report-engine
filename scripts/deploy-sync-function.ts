@@ -127,8 +127,9 @@ async function main() {
     await bundle(dir);
     console.log(`Bundle: main.js ${(fs.statSync(path.join(dir, "main.js")).size / 1024).toFixed(0)} KB (commit ${sha}${dirty ? ", UNCOMMITTED changes: dry run only" : ""})`);
     if (!apply) { console.log("Dry run. Re-run with -- --apply to create/update, set variables and deploy."); return; }
-    const tar = path.join(os.tmpdir(), `re-sync-${sha}.tar.gz`);
-    execFileSync("tar", ["-czf", tar, "-C", dir, "main.js", "package.json"]);
+    // Relative paths only, run inside the folder: GNU tar (Git Bash) reads "C:\\…" as a remote host.
+    const tar = path.join(dir, "code.tar.gz");
+    execFileSync("tar", ["-czf", "code.tar.gz", "main.js", "package.json"], { cwd: dir });
     const t0 = Date.now();
     const dep = await fns.createDeployment({ functionId: FUNCTION_ID, code: InputFile.fromPath(tar, "code.tar.gz"), activate: true, entrypoint: "main.js" });
     fs.rmSync(tar, { force: true });
