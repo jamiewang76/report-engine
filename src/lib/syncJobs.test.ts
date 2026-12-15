@@ -16,7 +16,7 @@ vi.mock("@/lib/access", () => ({
   syncTablesForOrg: async () => ["purchase_orders", "work_orders"],
 }));
 
-const { runOrgJob, runNightly, LOCK_TTL_MS } = await import("./syncJobs");
+const { runOrgJob, runNightly, orgAllowed, LOCK_TTL_MS } = await import("./syncJobs");
 const { syncOrgSteps } = await import("./sync");
 
 const iso = () => new Date().toISOString();
@@ -251,5 +251,28 @@ describe("runNightly", () => {
     await runNightly({ holder: "t1", deadline: Date.now() + 660_000 }, deps());
     expect(crm.calls[0].params?.UpdatedStart).toBe("2026-12-14T09:17:00.000Z");
     expect(f.t("A", "deals").map((d) => d.id).sort()).toEqual(["d1", "d2", "old"]);
+  });
+
+  it("SYNC_ORG_ALLOWLIST: before cutover only the listed orgs sync; the others are skipped without a CRM call", async () => {
+    const f = fakeStore(["A", "B", "C"]); m.store = f.s;
+    const crm = fakeCrm(); m.crm = crm;
+    process.env.SYNC_ORG_ALLOWLIST = " A , C ";
+    try {
+      const r = await runNightly({ holder: "t1", deadline: Date.now() + 660_000 }, deps());
+      expect(r.results.map((x) => [x.orgId, x.status])).toEqual([["A", "ok"], ["B", "skipped"], ["C", "ok"]]);
+      expect(f.runs.map((x) => x.org_id)).toEqual(["A", "C"]);
+    } finally {
+      delete process.env.SYNC_ORG_ALLOWLIST;
+    }
+  });
+});
+
+describe("orgAllowed", () => {
+  it("unset or empty = every org; otherwise only the listed ids", () => {
+    expect(orgAllowed("A", undefined)).toBe(true);
+    expect(orgAllowed("A", " , ")).toBe(true);
+    expect(orgAllowed("A", "A,B")).toBe(true);
+    expect(orgAllowed("C", "A,B")).toBe(false);
+    expect(orgAllowed("A1", "A")).toBe(false);
   });
 });

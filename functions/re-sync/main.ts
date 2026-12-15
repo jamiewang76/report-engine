@@ -6,12 +6,13 @@
  * - Execution (async, server API key only; execute permission is empty, so no browser can call it):
  *     { "orgId": "...", "includeDrafts": false }   "Sync CRM data" for one org (sent by the Site's POST /api/sync)
  *     { "mode": "nightly", "budgetSeconds": 30 }    a nightly tick by hand (budget: forced-timeout acceptance test)
+ * SYNC_ORG_ALLOWLIST (comma-separated org ids) limits both to those orgs until cutover (see orgAllowed).
  *
  * Logs ids, statuses and counts only (no customer data, no tokens).
  */
 import { syncTablesForOrg } from "@/lib/access";
 import { store } from "@/lib/store";
-import { runNightly, runOrgJob } from "@/lib/syncJobs";
+import { orgAllowed, runNightly, runOrgJob } from "@/lib/syncJobs";
 
 /** Function timeout is 900 s. No new dataset starts after this budget, leaving time for the one in progress. */
 const BUDGET_MS = 660_000;
@@ -49,6 +50,10 @@ export default async function main({ req, res, log, error }: Ctx) {
       return res.json(r);
     }
     if (typeof b.orgId === "string" && b.orgId) {
+      if (!orgAllowed(b.orgId)) {
+        log(JSON.stringify({ trigger, orgId: b.orgId, status: "not_allowed" }));
+        return res.json({ orgId: b.orgId, status: "not_allowed" }, 403);
+      }
       const tables = await syncTablesForOrg(store(), b.orgId, { includeDrafts: b.includeDrafts === true });
       const r = await runOrgJob(b.orgId, { holder, tables, deadline: started + BUDGET_MS });
       log(JSON.stringify({ trigger, ms: Date.now() - started, ...r }));

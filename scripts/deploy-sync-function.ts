@@ -6,6 +6,8 @@
  *   npm run appwrite:deploy-sync -- --run-nightly [--budget <s>]   (start one nightly tick now, async; prints the id)
  *   npm run appwrite:deploy-sync -- --run-org <orgId>               (start one org's sync now, async)
  *   npm run appwrite:deploy-sync -- --executions                    (last 10 executions: status, trigger, duration)
+ *   npm run appwrite:deploy-sync -- --apply --allow-orgs <id,id>   (also set SYNC_ORG_ALLOWLIST; "--allow-orgs all" clears it)
+ * Without --allow-orgs the function's SYNC_ORG_ALLOWLIST is left as it is (until cutover: MeasureSquare's own orgs).
  *
  * Settings: runtime node-22, timeout 900 s, schedule `17 9-14 * * *` UTC (09:17 starts the night's run; the later hourly
  * ticks resume it if it was cut off, otherwise they are no-ops), execute permission EMPTY (no user, no browser: only
@@ -120,6 +122,16 @@ async function main() {
     console.log(`${apply ? "done " : "would"} ${action.padEnd(8)} ${v.key.padEnd(22)} ${v.secret ? "secret" : "plain "} fp=${fp(value)}`);
   }
   if (missing.length) throw new Error(`Missing from .env.local: ${missing.join(", ")}`);
+  const allow = arg("--allow-orgs");
+  const oldAllow = vars.get("SYNC_ORG_ALLOWLIST");
+  if (allow) {
+    const value = allow === "all" ? "" : allow.split(",").map((x) => x.trim()).filter(Boolean).join(",");
+    if (apply) {
+      if (oldAllow) await fns.deleteVariable({ functionId: FUNCTION_ID, variableId: oldAllow.$id });
+      if (value) await fns.createVariable({ functionId: FUNCTION_ID, variableId: "unique()", key: "SYNC_ORG_ALLOWLIST", value, secret: false });
+    }
+    console.log(`${apply ? "done " : "would"} set      SYNC_ORG_ALLOWLIST     ${value ? `${value.split(",").length} org(s)` : "cleared (all orgs)"}`);
+  } else console.log(`kept          SYNC_ORG_ALLOWLIST     ${oldAllow ? `${oldAllow.value.split(",").length} org(s)` : "unset (all orgs)"}`);
 
   // Bundle
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "re-sync-"));

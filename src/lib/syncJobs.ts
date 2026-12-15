@@ -22,6 +22,16 @@ export const LOCK_TTL_MS = 20 * 60_000;
 /** Saved progress older than this is dropped and the org starts over (its deal cursor would be too old to trust). */
 export const RESUME_MAX_AGE_MS = 36 * 3_600_000;
 
+/**
+ * Before cutover (A9), Vercel still syncs the customers. A sync makes the CRM rotate the company's refresh token and the
+ * new one is saved only here, which would break Vercel's sync for that company. So, when SYNC_ORG_ALLOWLIST is set
+ * (comma-separated org ids; Jamie 2026-12-15: MeasureSquare's own orgs), only those orgs sync here. Unset = all.
+ */
+export function orgAllowed(orgId: string, list = process.env.SYNC_ORG_ALLOWLIST): boolean {
+  const ids = (list ?? "").split(",").map((s) => s.trim()).filter(Boolean);
+  return !ids.length || ids.includes(orgId);
+}
+
 export type Deps = { store: Store; syncOrgSteps: typeof syncOrgSteps; now: () => number };
 const defaults = (): Deps => ({ store: defaultStore(), syncOrgSteps, now: Date.now });
 
@@ -92,7 +102,7 @@ export async function runNightly(opts: { holder: string; deadline: number }, dep
 
   for (const orgId of orgs) {
     if (state.done[orgId]) continue;
-    if (!(await orgSyncs(store, orgId))) {
+    if (!orgAllowed(orgId) || !(await orgSyncs(store, orgId))) {
       state.done[orgId] = "skipped";
       results.push({ orgId, status: "skipped" });
       await store.syncJobs.setState("nightly", state);
