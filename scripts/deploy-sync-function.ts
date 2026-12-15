@@ -113,7 +113,8 @@ async function main() {
       if (action === "update") await fns.updateVariable({ functionId: FUNCTION_ID, variableId: old!.$id, key: v.key, value, secret: v.secret });
       else {
         if (action === "recreate") await fns.deleteVariable({ functionId: FUNCTION_ID, variableId: old!.$id });
-        await fns.createVariable({ functionId: FUNCTION_ID, variableId: action === "recreate" ? "unique()" : v.key, key: v.key, value, secret: v.secret });
+        // Variable ids are unique across the whole project (the Site already uses e.g. DATABASE_URL): always a random id.
+        await fns.createVariable({ functionId: FUNCTION_ID, variableId: "unique()", key: v.key, value, secret: v.secret });
       }
     }
     console.log(`${apply ? "done " : "would"} ${action.padEnd(8)} ${v.key.padEnd(22)} ${v.secret ? "secret" : "plain "} fp=${fp(value)}`);
