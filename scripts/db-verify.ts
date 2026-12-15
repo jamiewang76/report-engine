@@ -56,14 +56,19 @@ async function asApp() {
       record("re_app cannot disable RLS", !!e3, e3 ?? "ALLOWED");
 
       const setOrg = (o: string) => c.query("select set_config('app.org_id', $1, true)", [o]);
-      for (const t of ["deals", "invoices", "purchase_orders", "work_orders"]) {
+      // [table, extra columns, their values, a column update]: every customer table, B0's included
+      const ORG_TABLES: [string, string, string, string][] = [
+        ...["deals", "invoices", "purchase_orders", "work_orders", "bids", "quotes", "change_orders"].map((t): [string, string, string, string] => [t, "raw", "'{}'", `raw = '{"x":1}'`]),
+        ["job_custom_fields", "label, type", "'L', 'text'", "label = 'M'"],
+      ];
+      for (const [t, cols, vals, upd] of ORG_TABLES) {
         await setOrg("__t_a__");
-        await c.query(`insert into ${t} (org_id, id, raw) values ('__t_a__', 'x1', '{}')`);
-        const wrongOrg = await refused(c, `insert into ${t} (org_id, id, raw) values ('__t_b__', 'x2', '{}')`);
+        await c.query(`insert into ${t} (org_id, id, ${cols}) values ('__t_a__', 'x1', ${vals})`);
+        const wrongOrg = await refused(c, `insert into ${t} (org_id, id, ${cols}) values ('__t_b__', 'x2', ${vals})`);
         await setOrg("__t_b__");
-        await c.query(`insert into ${t} (org_id, id, raw) values ('__t_b__', 'x3', '{}')`);
+        await c.query(`insert into ${t} (org_id, id, ${cols}) values ('__t_b__', 'x3', ${vals})`);
         const seenB = (await c.query(`select org_id from ${t} where org_id like '__t_%'`)).rows.map((x) => x.org_id);
-        const updA = (await c.query(`update ${t} set raw = '{"x":1}' where org_id = '__t_a__'`)).rowCount;
+        const updA = (await c.query(`update ${t} set ${upd} where org_id = '__t_a__'`)).rowCount;
         await setOrg("");
         const seenNone = Number((await c.query(`select count(*) n from ${t}`)).rows[0].n);
         record(`${t}: org B session sees only B, cannot write A or touch A's rows; no org set sees nothing`,

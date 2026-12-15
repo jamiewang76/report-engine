@@ -83,7 +83,7 @@ const ident = (s: string) => {
 };
 /** "id, name ,status" → ["id","name","status"], each a plain column name. */
 const columnList = (cols: string) => cols.split(",").map((c) => ident(c.trim()));
-const CACHE_TABLES: readonly CacheTable[] = ["deals", "invoices", "purchase_orders", "work_orders"];
+const CACHE_TABLES: readonly CacheTable[] = ["deals", "invoices", "purchase_orders", "work_orders", "bids", "quotes", "change_orders", "job_custom_fields"];
 const cacheTable = (t: CacheTable) => {
   if (!CACHE_TABLES.includes(t)) throw new Error(`Unknown cache table ${JSON.stringify(t)}`);
   return t;

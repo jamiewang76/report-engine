@@ -35,6 +35,22 @@ export type Deps = {
   customFields?: (orgId: string) => Promise<CustomField[]>;
 };
 
+/**
+ * The company's Job custom fields (B0): from `deps.customFields` when given (tests), else the list the sync keeps in
+ * job_custom_fields (Appwrite store). None on the Supabase store; an unreadable list never blocks a report.
+ */
+export async function customFieldsFor(d: Deps, orgId: string): Promise<CustomField[]> {
+  if (d.customFields) return d.customFields(orgId);
+  if (d.store.kind !== "postgres") return [];
+  try {
+    const rows = await d.store.cache(orgId).selectAll<{ id: string; label: string; type: CustomField["type"] }>("job_custom_fields", "id, label, type");
+    return rows.map((r) => ({ key: r.id, label: r.label, type: r.type }));
+  } catch (e) {
+    console.error("[builder] job custom fields", orgId, e);
+    return [];
+  }
+}
+
 const err = (status: number, error: string, extra: Record<string, unknown> = {}): Reply => ({ status, body: { error, ...extra } });
 const now = (d: Deps) => (d.now ? d.now() : new Date());
 
@@ -82,7 +98,7 @@ async function checkInput(d: Deps, s: Session, input: TemplateInput, partial: bo
     else out.visibility = input.visibility;
   }
   if (input.definition !== undefined || !partial) {
-    const v = validateTemplate(input.definition, await (d.customFields?.(s.orgId) ?? Promise.resolve([])));
+    const v = validateTemplate(input.definition, await customFieldsFor(d, s.orgId));
     if (!v.ok) errors.push(...v.errors); else out.definition = v.value;
   }
   return errors.length ? { ok: false, reply: { status: 400, body: { error: "The report has problems", errors } } } : { ok: true, value: out };
@@ -92,7 +108,7 @@ async function checkInput(d: Deps, s: Session, input: TemplateInput, partial: bo
 
 export async function getCatalog(d: Deps, s: Session | null): Promise<Reply> {
   const g = gate(d, s); if (g) return g;
-  const custom = await (d.customFields?.(s!.orgId) ?? Promise.resolve([]));
+  const custom = await customFieldsFor(d, s!.orgId);
   const datasets = Object.values(DATASETS).map((ds) => ({
     id: ds.id, label: ds.label, available: ds.synced,
     fields: catalogFor(ds.id, custom).map((f) => ({
@@ -203,7 +219,7 @@ export type RunOutput = {
 };
 
 async function execute(d: Deps, s: Session, def: TemplateDefinition, params: Record<string, unknown>, meta: { title: string; description: string; cacheKey?: string }): Promise<Reply<RunOutput | { error: string; errors?: string[] }>> {
-  const custom = await (d.customFields?.(s.orgId) ?? Promise.resolve([]));
+  const custom = await customFieldsFor(d, s.orgId);
   const v = validateTemplate(def, custom); // saved definitions are re-checked: fields can disappear (e.g. a custom field)
   if (!v.ok) return { status: 400, body: { error: "The report has problems", errors: v.errors } };
   const filters = resolveFilters(v.value, v.fields, params);
@@ -293,7 +309,7 @@ async function renderXlsx(d: Deps, s: Session, t: Source, p: Record<string, unkn
   if (r.status !== 200) return r as Reply<{ error: string }>;
   const out = r.body as RunOutput;
   if (out.result.status !== "ok") return err(409, out.result.message) as Reply<{ error: string }>;
-  const v = validateTemplate(t.definition, await (d.customFields?.(s.orgId) ?? Promise.resolve([]))); // defaults filled in (starters and older saves may omit empty lists)
+  const v = validateTemplate(t.definition, await customFieldsFor(d, s.orgId)); // defaults filled in (starters and older saves may omit empty lists)
   if (!v.ok) return err(400, "The report has problems") as Reply<{ error: string }>;
   const buf = await builderWorkbook({ header: out.header, result: out.result, def: v.value, fields: fieldMap(v.fields), rowNoun: DATASETS[v.value.dataset as DatasetId].label.toLowerCase() });
   await log(d, s, "builder_export_xlsx", t, { params: p }, out.result.rowCount);

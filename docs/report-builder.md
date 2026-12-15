@@ -18,7 +18,7 @@ Your home page lists:
 
 Click **Build a report**. The steps are on the left; the preview on the right updates when you click **Preview**.
 
-1. **What to report on**: Jobs, Invoices, Purchase Orders or Work Orders. (Bids, Quotes and Change Orders are coming.)
+1. **What to report on**: Jobs, Invoices, Purchase Orders, Work Orders, Bids, Quotes or Change Orders.
    Changing this later clears the other steps.
 2. **Columns**: the fields to show, in order (up to 30). Use ↑ ↓ to reorder; give a column its own heading if you like.
 3. **Filters**: which records to include (up to 20). For example *Status is any of Sent, Paid*, *Balance greater than 0*,
@@ -72,6 +72,8 @@ click **Run**.
 ## Fields
 
 ### Jobs
+
+Your company's own **custom job fields** appear here too (e.g. *Bid Date*, *Designer*), found in your jobs at each sync. Their names come from the CRM where it provides one; otherwise they're made from the field's internal name. Dates, numbers and yes/no fields get that type when every value fits; anything else is text.
 
 | Field | Type | Notes |
 |---|---|---|
@@ -175,6 +177,62 @@ Plus every **Job** field (listed under Jobs), shown as *Job: …*, from the job 
 | End Time | Date |  |
 | Pre-Tax | Money |  |
 | Amount | Money |  |
+| Job | Text | Job # and Job Name together, e.g. “1042 - Smith Kitchen”; just the name when the job has no number. Links to the CRM record. |
+
+### Bids
+
+Plus every **Job** field (listed under Jobs), shown as *Job: …*, from the job the record belongs to.
+
+| Field | Type | Notes |
+|---|---|---|
+| Bid | Text | Links to the CRM record. |
+| Title | Text |  |
+| Status | Text |  |
+| Company | Text |  |
+| Contact | Text |  |
+| Owner | Text |  |
+| Estimate Date | Date |  |
+| Expired Date | Date |  |
+| Pre-Tax | Money |  |
+| Amount | Money | Bid total, including tax. |
+| Materials | Money | Materials amount on the bid. |
+| Labor | Money | Labor amount on the bid. |
+| Profit | Money |  |
+| Margin % | Percent | Profit ÷ Pre-Tax, per bid. For a total, use a summary formula: SUM(Profit) / SUM(Pre-Tax). |
+| Inactive | Yes/No |  |
+| Job | Text | Job # and Job Name together, e.g. “1042 - Smith Kitchen”; just the name when the job has no number. Links to the CRM record. |
+
+### Quotes
+
+Plus every **Job** field (listed under Jobs), shown as *Job: …*, from the job the record belongs to. The CRM's quote list has no job id, so a quote finds its job by the job number.
+
+| Field | Type | Notes |
+|---|---|---|
+| Quote | Text | Links to the CRM record. |
+| Status | Text |  |
+| Company | Text |  |
+| Contact | Text |  |
+| Owner | Text |  |
+| Estimate Date | Date |  |
+| Expired Date | Date |  |
+| Pre-Tax | Money |  |
+| Amount | Money | Quote total, including tax. |
+| Inactive | Yes/No |  |
+| Job | Text | Job # and Job Name together, e.g. “1042 - Smith Kitchen”; just the name when the job has no number. Links to the CRM record. |
+
+### Change Orders
+
+Plus every **Job** field (listed under Jobs), shown as *Job: …*, from the job the record belongs to. The CRM's change order list has no job id, so a change order finds its job by the job number.
+
+| Field | Type | Notes |
+|---|---|---|
+| Change Order | Text | Links to the CRM record. |
+| Title | Text |  |
+| Status | Text |  |
+| Date | Date |  |
+| Company | Text |  |
+| Pre-Tax | Money |  |
+| Amount | Money | Change order total, including tax. |
 | Job | Text | Job # and Job Name together, e.g. “1042 - Smith Kitchen”; just the name when the job has no number. Links to the CRM record. |
 
 ---

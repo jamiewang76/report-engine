@@ -17,7 +17,7 @@ const render = (el: ReactElement) => renderToString(el).replace(/<!-- -->/g, "")
 
 const session = { userId: "u", orgId: "A", email: null, name: "U" };
 async function catalog(): Promise<Catalog> {
-  const r = await getCatalog({ store: { kind: "postgres" } as Store }, session);
+  const r = await getCatalog({ store: { kind: "postgres" } as Store, customFields: async () => [] }, session);
   return r.body as Catalog;
 }
 
@@ -52,9 +52,13 @@ describe("builder UI", () => {
     expect(filters).toMatch(/value="50"/); // a percent shows as 50 (stored as 0.5)
   });
 
-  it("datasets not synced yet are offered as Coming soon, not selectable", async () => {
-    const html = render(<Builder catalog={await catalog()} initial={null} openStep="dataset" />);
-    expect(html).toMatch(/disabled=""[^>]*>Bids<span[^>]*>Coming soon/);
+  it("every dataset is selectable since B0 (Bids, Quotes and Change Orders sync); a dataset not synced shows Coming soon", async () => {
+    const cat = await catalog();
+    const html = render(<Builder catalog={cat} initial={null} openStep="dataset" />);
+    for (const l of ["Jobs", "Invoices", "Purchase Orders", "Work Orders", "Bids", "Quotes", "Change Orders"]) expect(html).toContain(`>${l}<`);
+    expect(html).not.toMatch(/disabled=""[^>]*>(Bids|Quotes|Change Orders)</);
+    const off = { ...cat, datasets: cat.datasets.map((d) => (d.id === "bids" ? { ...d, available: false } : d)) };
+    expect(render(<Builder catalog={off} initial={null} openStep="dataset" />)).toMatch(/disabled=""[^>]*>Bids<span[^>]*>Coming soon/);
   });
 
   it("the full example definition is valid, and so is the preview payload of a half-edited one", () => {

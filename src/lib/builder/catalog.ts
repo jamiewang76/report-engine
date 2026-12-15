@@ -1,4 +1,5 @@
 import { daysBetween, isoDate, subMoney } from "@/lib/reports/format";
+import { customValue } from "./customFields";
 import { BUCKETS as AR_BUCKETS, PRIORITIES, arFigures, priorityFor, termsFor, type ArFigures, type ArInvoiceAmounts } from "@/lib/reports/ar-aging/rules";
 
 /**
@@ -242,33 +243,43 @@ const WO_FIELDS: Field[] = [
   col("amount", "Amount", "money"),
 ];
 
-// Bids, Quotes, Change Orders: cache tables and columns are created by B0 with these names.
+// Bids, Quotes, Change Orders (B0): list summaries from the CRM, synced in full each night.
 const BID_FIELDS: Field[] = [
   col("number", "Bid", "text", { link: "bid" }),
   col("title", "Title", "text"),
   col("status", "Status", "text"),
+  col("account_name", "Company", "text"),
+  col("contact_name", "Contact", "text"),
   col("owner_name", "Owner", "text"),
   col("estimate_date", "Estimate Date", "date"),
   col("expired_date", "Expired Date", "date"),
   col("pre_tax_total", "Pre-Tax", "money"),
-  col("amount", "Amount", "money"),
+  col("amount", "Amount", "money", { description: "Bid total, including tax." }),
+  col("materials", "Materials", "money", { description: "Materials amount on the bid." }),
+  col("labor", "Labor", "money", { description: "Labor amount on the bid." }),
   col("profit", "Profit", "money"),
-  col("margin_pct", "Margin %", "percent", {
-    percentOf100: true, // B0: confirm the CRM's scale on real bids
-    description: "Per bid. For a total, use a summary formula: SUM(Profit) / SUM(Pre-Tax)." }),
-  col("material_cost", "Material Cost", "money"),
-  col("labor_cost", "Labor Cost", "money"),
+  {
+    id: "margin_pct", label: "Margin %", type: "percent",
+    source: { columns: ["profit", "pre_tax_total"], compute: (r) => {
+      const p = Number(r.pre_tax_total), pr = r.profit;
+      return pr == null || !p ? null : Number(pr) / p;
+    } },
+    description: "Profit ÷ Pre-Tax, per bid. For a total, use a summary formula: SUM(Profit) / SUM(Pre-Tax).",
+  },
+  col("is_inactive", "Inactive", "boolean"),
 ];
 
 const QUOTE_FIELDS: Field[] = [
   col("number", "Quote", "text", { link: "quote" }),
-  col("title", "Title", "text"),
   col("status", "Status", "text"),
+  col("account_name", "Company", "text"),
+  col("contact_name", "Contact", "text"),
   col("owner_name", "Owner", "text"),
   col("estimate_date", "Estimate Date", "date"),
   col("expired_date", "Expired Date", "date"),
   col("pre_tax_total", "Pre-Tax", "money"),
-  col("amount", "Amount", "money"),
+  col("amount", "Amount", "money", { description: "Quote total, including tax." }),
+  col("is_inactive", "Inactive", "boolean"),
 ];
 
 const CO_FIELDS: Field[] = [
@@ -276,11 +287,14 @@ const CO_FIELDS: Field[] = [
   col("title", "Title", "text"),
   col("status", "Status", "text"),
   col("co_date", "Date", "date"),
+  col("account_name", "Company", "text"),
   col("pre_tax_total", "Pre-Tax", "money"),
-  col("amount", "Amount", "money"),
+  col("amount", "Amount", "money", { description: "Change order total, including tax." }),
 ];
 
 const DEAL_LINK = { dealIdColumn: "deal_id" };
+/** Quotes and change orders carry only the job number (no job id); bids carry both. */
+const DEAL_OR_NUMBER = { dealIdColumn: "deal_id", jobNumberColumn: "job_number" };
 
 export const DATASETS: Record<DatasetId, Dataset> = {
   jobs: { id: "jobs", label: "Jobs", rowNoun: "job", table: "deals", synced: true, fields: JOB_FIELDS },
@@ -289,9 +303,9 @@ export const DATASETS: Record<DatasetId, Dataset> = {
     jobLink: { dealIdColumn: "deal_id", jobNumberColumn: "job_number" }, fields: PO_FIELDS },
   work_orders: { id: "work_orders", label: "Work Orders", rowNoun: "WO", table: "work_orders", synced: true,
     jobLink: { dealIdColumn: "deal_id", jobNumberColumn: "job_number" }, fields: WO_FIELDS },
-  bids: { id: "bids", label: "Bids", rowNoun: "bid", table: "bids", synced: false, jobLink: DEAL_LINK, fields: BID_FIELDS },
-  quotes: { id: "quotes", label: "Quotes", rowNoun: "quote", table: "quotes", synced: false, jobLink: DEAL_LINK, fields: QUOTE_FIELDS },
-  change_orders: { id: "change_orders", label: "Change Orders", rowNoun: "change order", table: "change_orders", synced: false, jobLink: DEAL_LINK, fields: CO_FIELDS },
+  bids: { id: "bids", label: "Bids", rowNoun: "bid", table: "bids", synced: true, jobLink: DEAL_OR_NUMBER, fields: BID_FIELDS },
+  quotes: { id: "quotes", label: "Quotes", rowNoun: "quote", table: "quotes", synced: true, jobLink: DEAL_OR_NUMBER, fields: QUOTE_FIELDS },
+  change_orders: { id: "change_orders", label: "Change Orders", rowNoun: "change order", table: "change_orders", synced: true, jobLink: DEAL_OR_NUMBER, fields: CO_FIELDS },
 };
 
 /** Shown in the dataset picker as "Coming soon" (not available from the CRM API yet). */
@@ -306,7 +320,11 @@ export const COMING_SOON: { label: string; reason: string }[] = [
 
 const customField = (c: CustomField): Field => ({
   id: `custom.${c.key}`, label: c.label, type: c.type,
-  source: { raw: `properties.${c.key}`, cents: false },
+  source: { columns: ["raw"], compute: (r) => {
+    const p = r.raw?.properties;
+    return p && typeof p === "object" && Object.hasOwn(p, c.key) ? customValue((p as Record<string, unknown>)[c.key]) : null; // own keys only
+  } },
+  description: "Custom field on the job.",
 });
 
 const CUSTOM_KEY = /^[A-Za-z0-9_]{1,64}$/;

@@ -14,6 +14,7 @@ vi.mock("@/lib/crm/connection", () => ({ clientForOrg: async () => m.crm }));
 vi.mock("@/lib/access", () => ({
   orgSyncs: async (_s: unknown, orgId: string) => !m.noReports.has(orgId),
   syncTablesForOrg: async () => ["purchase_orders", "work_orders"],
+  builderEnabled: () => false, // job custom field discovery is tested in sync.test.ts
 }));
 
 const { runOrgJob, runNightly, orgAllowed, LOCK_TTL_MS } = await import("./syncJobs");

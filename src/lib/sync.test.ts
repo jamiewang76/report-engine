@@ -83,3 +83,34 @@ describe("purchase order / work order rows", () => {
     expect(workOrderRow({ id: "w2", contractor: { businessName: "Acme Floors" } }).contractor_name).toBe("Acme Floors");
   });
 });
+
+describe("B0: bid / quote / change order rows (synthetic records)", async () => {
+  const { bidRow, quoteRow, changeOrderRow } = await import("./sync");
+  it("bids: cents to dollars, job from the nested deal, bulky nested records left out of raw", () => {
+    const r = bidRow({
+      id: "b1", number: "B-100", title: "Lobby", status: "Sent", dealId: "d1", deal: { id: "d1", name: "Harbor", jobNumber: "102" },
+      account: { name: "Acme GC", addresses: [{}] }, contact: { firstName: "Pat", lastName: "Lee" }, ownerName: "Sam",
+      estimateDate: "2026-03-01", expiredDate: "2026-04-01", totalAmount: 1234567, preTaxTotal: 1150000, profitAmount: 230000,
+      materialsAmount: 800000, laborAmount: 350000, isInactive: false, worksheet: { big: true },
+    });
+    expect(r).toMatchObject({ id: "b1", number: "B-100", deal_id: "d1", deal_name: "Harbor", job_number: "102", account_name: "Acme GC",
+      contact_name: "Pat Lee", amount: 12345.67, pre_tax_total: 11500, profit: 2300, materials: 8000, labor: 3500, is_inactive: false });
+    expect(Object.keys(r.raw)).not.toEqual(expect.arrayContaining(["account"]));
+    expect(r.raw).not.toHaveProperty("contact");
+    expect(r.raw).not.toHaveProperty("worksheet");
+  });
+  it("quotes: no job id in the list, the job number links it; company name is the account", () => {
+    const r = quoteRow({ id: "q1", number: "Q-7", status: "Accepted", dealName: "Harbor", dealJobNumber: "102", companyName: "Acme GC",
+      contactName: "Pat Lee", ownerName: "Sam", amount: 50000, preTaxTotal: 46000, estimateDate: "2026-03-02" });
+    expect(r).toMatchObject({ deal_id: null, job_number: "102", account_name: "Acme GC", amount: 500, pre_tax_total: 460, estimate_date: "2026-03-02" });
+  });
+  it("change orders: total is the amount, date kept, items left out of raw", () => {
+    const r = changeOrderRow({ id: "c1", number: "CO-3", title: "Extra tile", status: "Approved", date: "2026-03-05", dealName: "Harbor",
+      dealJobNumber: "102", total: 21600, preTaxTotal: 20000, items: [{ a: 1 }] });
+    expect(r).toMatchObject({ co_date: "2026-03-05", job_number: "102", amount: 216, pre_tax_total: 200, deal_id: null });
+    expect(r.raw).not.toHaveProperty("items");
+  });
+  it("empty money stays empty (not $0)", () => {
+    expect(bidRow({ id: "b2" })).toMatchObject({ amount: null, profit: null, materials: null });
+  });
+});

@@ -1,3 +1,4 @@
+-- Supabase only, applied by hand 2026-12-15. Kept OUT of supabase/migrations: npm run db:migrate applies that folder to Appwrite too.
 -- A9 cutover to Appwrite (2026-12-15): make the Supabase project read-only. Nothing is deleted.
 -- Every app role (anon, authenticated, service_role) keeps SELECT and loses INSERT/UPDATE/DELETE/TRUNCATE,
 -- on every table, now and for tables created later. Run by hand in the Supabase SQL editor.

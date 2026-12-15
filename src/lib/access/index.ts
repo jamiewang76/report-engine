@@ -96,7 +96,7 @@ export async function orgHasActiveReports(store: AccessStore, orgId: string): Pr
  * 2026-12-14: no per-org assignment). There, every connected org has something to report on, so it syncs.
  */
 export const builderEnabled = () => process.env.STORE === "postgres";
-const BUILDER_TABLES = ["purchase_orders", "work_orders"];
+const BUILDER_TABLES = ["purchase_orders", "work_orders", "bids", "quotes", "change_orders"];
 
 /** Orgs the nightly sync and "Refresh now" cover: any org with a live report, or every org where the builder runs. */
 export async function orgSyncs(store: AccessStore, orgId: string): Promise<boolean> {

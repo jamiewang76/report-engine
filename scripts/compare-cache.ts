@@ -9,7 +9,8 @@ import { supabaseStore } from "@/lib/store/supabase";
 import { postgresStore } from "@/lib/store/postgres";
 import type { CacheTable } from "@/lib/store";
 
-const COLUMNS: Record<CacheTable, string> = {
+// Tables in both stores (B0's bids, quotes, change orders and job custom fields exist only in Appwrite).
+const COLUMNS: Partial<Record<CacheTable, string>> = {
   deals: "id, name, job_number, pipeline_name, stage_name, owner_name, account_name, won_date, closed_date, is_closed, contract_total, contract_total_with_co, material_cost, labor_cost, other_cost",
   invoices: "id, deal_id, number, status, invoice_date, due_date, amount, pre_tax_total, tax_amount, paid_amount, credit_applied, retainage_amount, is_deposit, payment_term, last_updated_on",
   purchase_orders: "id, number, status, vendor_name, deal_id, order_date, ship_date, po_date, amount, pre_tax_total, last_updated_on",
@@ -24,8 +25,8 @@ const norm = (v: unknown) => (typeof v === "string" && /^\d{4}-\d\d-\d\dT/.test(
 async function main() {
   for (const t of Object.keys(COLUMNS) as CacheTable[]) {
     const [a, b] = await Promise.all([
-      supabaseStore.cache(orgId).selectAll<Record<string, unknown>>(t, COLUMNS[t]),
-      postgresStore().cache(orgId).selectAll<Record<string, unknown>>(t, COLUMNS[t]),
+      supabaseStore.cache(orgId).selectAll<Record<string, unknown>>(t, COLUMNS[t]!),
+      postgresStore().cache(orgId).selectAll<Record<string, unknown>>(t, COLUMNS[t]!),
     ]);
     const bm = new Map(b.map((r) => [r.id, r]));
     const am = new Set(a.map((r) => r.id));

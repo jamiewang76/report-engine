@@ -3,6 +3,8 @@ import { clientForOrg } from "@/lib/crm/connection";
 import { mapLimit, type CrmClient } from "@/lib/crm/client";
 import type { CacheTable } from "@/lib/store";
 import type { DealDetail, DealListItem, InvoiceDetail, InvoiceSummary } from "@/lib/crm/types";
+import { builderEnabled } from "@/lib/access";
+import { discoverCustomFields, type CrmFieldDef } from "@/lib/builder/customFields";
 
 const CONCURRENCY = 4; // per-org parallel detail calls; keep low to be kind to crm11api
 
@@ -126,6 +128,82 @@ export function workOrderRow(w: Record<string, unknown>) {
   };
 }
 
+/** The list record without bulky nested objects the cache never reads (full account/contact records, line items). */
+const slim = (r: Record<string, unknown>, ...drop: string[]) => Object.fromEntries(Object.entries(r).filter(([k]) => !drop.includes(k)));
+
+/** Bid list item (GET /api/Bids, BidListDto) -> cache row. */
+export function bidRow(b: Record<string, unknown>) {
+  return {
+    id: String(b.id),
+    number: str(b.number),
+    title: str(b.title),
+    status: str(b.status),
+    deal_id: str(pick(b, "dealId", "deal.id")),
+    deal_name: str(pick(b, "deal.name", "dealName")),
+    job_number: str(pick(b, "deal.jobNumber", "dealJobNumber")),
+    account_name: str(pick(b, "account.name", "accountName")),
+    contact_name: personName(b.contact) ?? str(b.contactName),
+    owner_name: str(b.ownerName),
+    estimate_date: str(b.estimateDate),
+    expired_date: str(b.expiredDate),
+    amount: money(b.totalAmount),
+    pre_tax_total: money(b.preTaxTotal),
+    profit: money(b.profitAmount),
+    materials: money(b.materialsAmount),
+    labor: money(b.laborAmount),
+    is_inactive: typeof b.isInactive === "boolean" ? b.isInactive : null,
+    created_on: str(b.createdOn),
+    last_updated_on: str(b.lastUpdatedOn),
+    raw: slim(b, "account", "contact", "worksheet", "diagram"),
+    synced_at: now(),
+  };
+}
+
+/** Quote list item (GET /api/Quotes, QuoteSummaryDto) -> cache row. The list has no job id: joined by job number. */
+export function quoteRow(q: Record<string, unknown>) {
+  return {
+    id: String(q.id),
+    number: str(q.number),
+    status: str(q.status),
+    deal_id: str(pick(q, "dealId", "deal.id")),
+    deal_name: str(pick(q, "dealName", "deal.name")),
+    job_number: str(pick(q, "dealJobNumber", "deal.jobNumber")),
+    account_name: str(pick(q, "companyName", "accountName", "account.name")),
+    contact_name: str(q.contactName),
+    owner_name: str(q.ownerName),
+    estimate_date: str(q.estimateDate),
+    expired_date: str(q.expiredDate),
+    amount: money(q.amount),
+    pre_tax_total: money(q.preTaxTotal),
+    is_inactive: typeof q.isInactive === "boolean" ? q.isInactive : null,
+    created_on: str(q.createdOn),
+    last_updated_on: str(q.lastUpdatedOn),
+    raw: q,
+    synced_at: now(),
+  };
+}
+
+/** Change order list item (GET /api/ChangeOrders, ChangeOrderListDto) -> cache row. No job id: joined by job number. */
+export function changeOrderRow(c: Record<string, unknown>) {
+  return {
+    id: String(c.id),
+    number: str(c.number),
+    title: str(c.title),
+    status: str(c.status),
+    co_date: str(c.date),
+    deal_id: str(pick(c, "dealId", "deal.id")),
+    deal_name: str(pick(c, "dealName", "deal.name")),
+    job_number: str(pick(c, "dealJobNumber", "deal.jobNumber")),
+    account_name: str(pick(c, "account.name", "accountName")),
+    amount: money(c.total),
+    pre_tax_total: money(c.preTaxTotal),
+    created_on: str(c.createdOn),
+    last_updated_on: str(c.lastUpdatedOn),
+    raw: slim(c, "account", "contact", "items"),
+    synced_at: now(),
+  };
+}
+
 async function upsertAll(orgId: string, table: CacheTable, rows: Record<string, unknown>[]) {
   await store().cache(orgId).upsert(table, rows); // chunked by the store
 }
@@ -231,8 +309,38 @@ async function syncOrders(crm: CrmClient, orgId: string, path: string, table: Ca
   return { listed: list.length, removed };
 }
 
+/** List endpoint and row mapper per optional table (full list each sync; deleted records pruned). */
+const LISTS: Record<(typeof OPTIONAL_TABLES)[number], [string, (r: Record<string, unknown>) => Record<string, unknown>]> = {
+  purchase_orders: ["/api/PurchaseOrders", purchaseOrderRow],
+  work_orders: ["/api/WorkOrders", workOrderRow],
+  bids: ["/api/Bids", bidRow],
+  quotes: ["/api/Quotes", quoteRow],
+  change_orders: ["/api/ChangeOrders", changeOrderRow],
+};
+
+/**
+ * B0: refresh the org's Job custom field list from its cached jobs (labels from /api/CustomFields where the CRM has
+ * one). Report Builder only (Appwrite store). Never fails the sync: the old list stays if anything goes wrong.
+ */
+async function refreshJobCustomFields(crm: CrmClient, orgId: string) {
+  try {
+    const cache = store().cache(orgId);
+    const jobs = await cache.selectAll<{ raw: Record<string, unknown> | null }>("deals", "id, raw");
+    const defs = await crm.get<CrmFieldDef[]>("/api/CustomFields", { Entity: "Deal" }).catch(() => [] as CrmFieldDef[]);
+    const found = discoverCustomFields(jobs.map((j) => j.raw), defs);
+    await cache.upsert("job_custom_fields", found.map((c) => ({ id: c.key, label: c.label, type: c.type, job_count: c.count, synced_at: now() })));
+    const keep = new Set(found.map((c) => c.key));
+    const gone = (await cache.selectAll<{ id: string }>("job_custom_fields", "id")).map((r) => r.id).filter((id) => !keep.has(id));
+    if (gone.length && found.length) await cache.deleteIds("job_custom_fields", gone);
+    return { found: found.length, removed: found.length ? gone.length : 0 };
+  } catch (e) {
+    console.error("[sync] job custom fields", orgId, e);
+    return { error: String(e).slice(0, 200) };
+  }
+}
+
 /** Cache tables that are synced on demand (only when an org's reports need them). Deals and invoices always sync. */
-export const OPTIONAL_TABLES = ["purchase_orders", "work_orders"] as const;
+export const OPTIONAL_TABLES = ["purchase_orders", "work_orders", "bids", "quotes", "change_orders"] as const;
 
 /** Datasets in sync order. A resumed sync skips the ones an earlier attempt finished. */
 export const DATASETS = ["deals", "invoices", ...OPTIONAL_TABLES] as const;
@@ -291,8 +399,8 @@ export async function syncOrgSteps(orgId: string, opts: SyncSteps = {}): Promise
         progress.cursorAt = new Date(Date.now() - CURSOR_MARGIN_MS).toISOString();
         progress.counts.deals = await syncDeals(crm, orgId, since);
       } else if (d === "invoices") progress.counts.invoices = await syncInvoices(crm, orgId, progress.since == null);
-      else if (d === "purchase_orders") progress.counts.purchase_orders = await syncOrders(crm, orgId, "/api/PurchaseOrders", "purchase_orders", purchaseOrderRow);
-      else progress.counts.work_orders = await syncOrders(crm, orgId, "/api/WorkOrders", "work_orders", workOrderRow);
+      else progress.counts[d] = await syncOrders(crm, orgId, LISTS[d][0], d, LISTS[d][1]);
+      if (d === "deals" && builderEnabled()) progress.counts.job_custom_fields = await refreshJobCustomFields(crm, orgId);
       progress.done.push(d);
       progress.savedAt = new Date().toISOString();
       await opts.onProgress?.(progress);

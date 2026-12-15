@@ -12,7 +12,7 @@ import type { CrmOrg } from "@/lib/crm/orgs";
  * - The admin repo reads access-management tables across orgs (Super Admin console). It never reads cached CRM data.
  */
 
-export type CacheTable = "deals" | "invoices" | "purchase_orders" | "work_orders";
+export type CacheTable = "deals" | "invoices" | "purchase_orders" | "work_orders" | "bids" | "quotes" | "change_orders" | "job_custom_fields";
 
 /**
  * A filter the database applies before rows are returned (Report Builder pushdown). Always a SUPERSET of what the
