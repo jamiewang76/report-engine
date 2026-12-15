@@ -8,18 +8,17 @@ import { store } from "@/lib/store";
 import { listStarters, listTemplates } from "@/lib/builder/service";
 import AppHeader from "./components/AppHeader";
 import RefreshPanel from "./components/RefreshPanel";
-import MyReports, { type HomeTemplate } from "./components/MyReports";
+import ReportLibrary, { fromTemplate, kindOf, type HomeTemplate, type LibraryItem } from "./components/ReportLibrary";
+import { Icon } from "./components/icons";
 
 export const dynamic = "force-dynamic";
 
 const card: React.CSSProperties = { background: "#fff", border: "1px solid #e5e5e5", borderRadius: 10, padding: 16 };
-const btn: React.CSSProperties = { padding: "6px 12px", borderRadius: 8, border: "1px solid #d0d5dd", color: "#1a1a1a", textDecoration: "none", fontSize: 13, whiteSpace: "nowrap" };
-const primary: React.CSSProperties = { ...btn, border: "1px solid #1f4fd1", background: "#1f4fd1", color: "#fff", padding: "6px 14px" };
-const h2: React.CSSProperties = { fontSize: 17, margin: 0 };
 
 /**
- * Customer homepage (spec "Customer homepage"): when the data was last synced (+ Sync CRM data), the system reports
- * (built-in reports assigned to the org, plus the starter reports every org gets), "Build a report", and My reports.
+ * Customer homepage (spec "Customer homepage"): Reports title + Build a report, when the data was last synced (+ Sync CRM
+ * data), then the library (ReportLibrary): Ready-made reports (built-in reports assigned to the org + the starter reports
+ * every org gets) and Custom reports (Report Builder), as cards or a list with search and filters.
  * Reads only: nothing here triggers a CRM sync.
  */
 export default async function Home({ searchParams }: { searchParams: Promise<{ error?: string }> }) {
@@ -43,8 +42,16 @@ export default async function Home({ searchParams }: { searchParams: Promise<{ e
   const builder = builderEnabled();
   // Built-in reports: only live ones actively assigned to this org.
   const reports = await visibleReports(store(), s.orgId);
-  const starters = builder ? listStarters(s) : [];
-  const mine: HomeTemplate[] = builder ? (((await listTemplates({ store: store() }, s)).body as { templates?: HomeTemplate[] }).templates ?? []) : [];
+  type Listed = Omit<HomeTemplate, "dataset"> & { definition: { dataset?: string } };
+  const withDataset = (t: Listed): HomeTemplate => ({ ...t, dataset: t.definition?.dataset ?? "" });
+  const starters = builder ? (listStarters(s) as unknown as Listed[]).map(withDataset) : [];
+  const mine: HomeTemplate[] = builder ? ((((await listTemplates({ store: store() }, s)).body as { templates?: Listed[] }).templates ?? []).map(withDataset)) : [];
+  // Built-in reports: the one data set they report on (besides jobs), else a summary.
+  const builtinKind = (tables: string[]) => { const t = tables.filter((x) => x !== "deals"); return kindOf(t.length === 1 ? t[0] : tables.length === 1 ? "jobs" : "summary"); };
+  const readyMade: LibraryItem[] = [
+    ...reports.map((r) => ({ id: r.id, source: "builtin" as const, name: r.name, description: r.description, kind: builtinKind(r.dataSources?.tables ?? []) })),
+    ...starters.map((t) => fromTemplate(t, "starter")),
+  ];
   if (!reports.length && !builder) await logViewEmpty(store(), s);
   // Super Admins also see built drafts, to preview on the current org without assigning them.
   const drafts = (await isSuperAdmin(store(), s)) ? REPORTS.filter((r) => r.status === "draft" && r.build) : [];
@@ -53,7 +60,7 @@ export default async function Home({ searchParams }: { searchParams: Promise<{ e
   return (
     <>
       <AppHeader session={s} active="reports" />
-      <main style={{ maxWidth: 960, margin: "32px auto", padding: "0 24px", display: "grid", gap: 28 }}>
+      <main style={{ maxWidth: 1100, margin: "36px auto", padding: "0 24px", display: "grid", gap: 24 }}>
         {error === "switch_failed" && (
           <div style={{ background: "#fef3f2", border: "1px solid #fecdca", color: "#b42318", borderRadius: 10, padding: "10px 16px", fontSize: 14 }}>
             Couldn&apos;t switch organization. Please try again.
@@ -67,53 +74,19 @@ export default async function Home({ searchParams }: { searchParams: Promise<{ e
           </div>
         ) : (
           <>
-            {status && <RefreshPanel status={status} />}
-
-            <section style={{ display: "grid", gap: 12 }}>
+            <div style={{ display: "flex", justifyContent: "space-between", alignItems: "flex-end", gap: 16, flexWrap: "wrap" }}>
               <div>
-                <h2 style={h2}>Reports</h2>
-                <div style={{ color: "#666", fontSize: 13, marginTop: 2 }}>Ready-made reports on your CRM data. Open one to run it on your latest data, or download it.</div>
+                <h1 style={{ fontSize: 34, lineHeight: 1.15, margin: 0, color: "#101828", letterSpacing: "-.01em" }}>Reports</h1>
+                <div style={{ color: "#475467", fontSize: 16, marginTop: 6 }}>Run ready-made reports or build your own, always on your latest CRM data.</div>
               </div>
-              {reports.map((r) => (
-                <div key={r.id} style={{ ...card, display: "flex", justifyContent: "space-between", alignItems: "center", gap: 16, flexWrap: "wrap" }}>
-                  <div style={{ flex: 1, minWidth: 220 }}>
-                    <a href={p(`/reports/${r.id}`)} style={{ fontWeight: 600, color: "#1a1a1a", textDecoration: "none", fontSize: 15 }}>{r.name}</a>
-                    <div style={{ color: "#666", fontSize: 13, marginTop: 2 }}>{r.description}</div>
-                  </div>
-                  <div style={{ display: "flex", gap: 8 }}>
-                    <a href={p(`/api/reports/${r.id}?format=xlsx`)} style={btn}>Excel</a>
-                    <a href={p(`/reports/${r.id}`)} style={primary}>Open</a>
-                  </div>
-                </div>
-              ))}
-              {starters.map((t) => (
-                <div key={t.id} style={{ ...card, display: "flex", justifyContent: "space-between", alignItems: "center", gap: 16, flexWrap: "wrap" }}>
-                  <div style={{ flex: 1, minWidth: 220 }}>
-                    <a href={p(`/my-reports/${t.id}`)} style={{ fontWeight: 600, color: "#1a1a1a", textDecoration: "none", fontSize: 15 }}>{t.name}</a>
-                    <div style={{ color: "#666", fontSize: 13, marginTop: 2 }}>{t.description}</div>
-                  </div>
-                  <div style={{ display: "flex", gap: 8 }}>
-                    <a href={p(`/api/builder/templates/${t.id}/export?format=xlsx`)} style={btn}>Excel</a>
-                    <a href={p(`/api/builder/templates/${t.id}/export?format=csv`)} style={btn}>CSV</a>
-                    <a href={p(`/my-reports/${t.id}`)} style={primary}>Open</a>
-                  </div>
-                </div>
-              ))}
-            </section>
-
-            {builder && (
-              <section style={{ display: "grid", gap: 12 }}>
-                <div style={{ display: "flex", justifyContent: "space-between", alignItems: "flex-end", gap: 12, flexWrap: "wrap" }}>
-                  <div>
-                    <h2 style={h2}>My reports</h2>
-                    <div style={{ color: "#666", fontSize: 13, marginTop: 2 }}>Reports you built, and ones your colleagues shared. They always run on your latest data.</div>
-                  </div>
-                  <a href={p("/builder")} style={{ ...primary, fontSize: 14, padding: "8px 16px" }}>+ Build a report</a>
-                </div>
-                <MyReports initial={mine.map(({ id, name, description, visibility, createdBy, mine: own, canEdit, updatedAt, lastRunAt }) =>
-                  ({ id, name, description, visibility, createdBy, mine: own, canEdit, updatedAt, lastRunAt }))} />
-              </section>
-            )}
+              {builder && (
+                <a href={p("/builder")} style={{ display: "inline-flex", alignItems: "center", gap: 8, background: "#1f4fd1", color: "#fff", borderRadius: 12, padding: "12px 20px", fontSize: 15, fontWeight: 600, textDecoration: "none", boxShadow: "0 1px 2px rgba(16,24,40,.08)" }}>
+                  <Icon name="plus" /> Build a report
+                </a>
+              )}
+            </div>
+            {status && <RefreshPanel status={status} />}
+            <ReportLibrary readyMade={readyMade} custom={mine.map((t) => fromTemplate(t))} builder={builder} />
           </>
         )}
 

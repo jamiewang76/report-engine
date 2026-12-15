@@ -153,18 +153,28 @@ describe("builder UI", () => {
 });
 
 describe("B5 pages", () => {
-  it("My reports: the creator gets Rename / Edit / Delete; a colleague's shared report only Open, Duplicate and downloads", async () => {
-    const { default: MyReports } = await import("../components/MyReports");
-    const base = { description: "", visibility: "org" as const, updatedAt: "2026-12-14T00:00:00Z", lastRunAt: null };
-    const html = render(<MyReports initial={[
-      { ...base, id: "t1", name: "Mine", createdBy: "Me", mine: true, canEdit: true },
-      { ...base, id: "t2", name: "Theirs", createdBy: "Bob", mine: false, canEdit: false },
-    ]} />);
-    const [mine, theirs] = html.split("Theirs");
-    for (const a of ["Rename", "Edit", "Delete", "Duplicate", "Excel", "CSV", "Open", "/my-reports/t1", "export?format=xlsx"]) expect(mine).toContain(a);
-    expect(theirs).toContain("Shared by Bob");
-    for (const a of ["Rename", ">Edit<", "Delete"]) expect(theirs).not.toContain(a);
-    expect(render(<MyReports initial={[]} />)).toContain("Build a report");
+  it("reports library: ready-made and custom cards; the ⋯ menu offers each report only what the user may do", async () => {
+    const { default: ReportLibrary, fromTemplate, menuItems } = await import("../components/ReportLibrary");
+    const base = { description: "", visibility: "org" as const, dataset: "work_orders", createdAt: "2026-12-10T00:00:00Z", updatedAt: "2026-12-14T00:00:00Z", lastRunAt: null };
+    const mine = fromTemplate({ ...base, id: "t1", name: "Issued WO by month", createdBy: "Ann Lee", mine: true, canEdit: true });
+    const theirs = fromTemplate({ ...base, id: "t2", name: "Theirs", dataset: "invoices", visibility: "org", createdBy: "Bob Stone", mine: false, canEdit: false });
+    const starter = fromTemplate({ ...base, id: "starter-x", name: "Open invoices, aged", dataset: "invoices", createdBy: "MeasureSquare", mine: false, canEdit: false }, "starter");
+    const builtin = { id: "ar-aging", source: "builtin" as const, name: "A/R Aging", description: "Open invoices by age", kind: "invoices" as const };
+    const html = render(<ReportLibrary readyMade={[builtin, starter]} custom={[mine, theirs]} builder />);
+    for (const t of ["Ready-made reports", "Default library", "Custom reports", "Your workspace", "A/R Aging", "Open invoices, aged", "Issued WO by month",
+      "Created by MeasureSquare", "Created by you", "Created by Bob Stone", "Work Orders", "Invoices", "Open report", 'href="/reports/ar-aging"', 'href="/my-reports/t1"',
+      "Search reports", "Created by me", "Shared with me"]) expect(html).toContain(t);
+    const labels = (r: Parameters<typeof menuItems>[0]) => menuItems(r).map((m) => m.label);
+    expect(labels(builtin)).toEqual(["Open report", "Download Excel"]);
+    expect(labels(starter)).toEqual(["Open report", "Download Excel", "Download CSV", "Duplicate to change it"]);
+    expect(labels(mine)).toEqual(["Open report", "Download Excel", "Download CSV", "Rename", "Edit in builder", "Duplicate", "Delete"]);
+    expect(labels(theirs)).toEqual(["Open report", "Download Excel", "Download CSV", "Duplicate"]);
+    expect(menuItems(mine).find((m) => m.label === "Download Excel")!.href).toBe("/api/builder/templates/t1/export?format=xlsx");
+    expect(menuItems(builtin)[1].href).toBe("/api/reports/ar-aging?format=xlsx");
+    const empty = render(<ReportLibrary readyMade={[builtin]} custom={[]} builder />);
+    expect(empty).toContain("You haven&#x27;t built any reports yet");
+    const noBuilder = render(<ReportLibrary readyMade={[builtin]} custom={[]} builder={false} />);
+    expect(noBuilder).not.toContain("Custom reports");
   });
 
   it("chart: one axis, a bar per group, legend only for two series, nothing without a chart", async () => {

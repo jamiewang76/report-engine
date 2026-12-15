@@ -4,6 +4,7 @@ import { p } from "@/lib/basePath";
 import { useRouter } from "next/navigation";
 import { useEffect, useState } from "react";
 import type { DataStatus } from "@/lib/orgs";
+import { Icon } from "./icons";
 
 /** Shows when the org's data was last refreshed. Only syncs when the button is clicked — never on page load. */
 export default function RefreshPanel({ status }: { status: DataStatus }) {
@@ -36,19 +37,18 @@ export default function RefreshPanel({ status }: { status: DataStatus }) {
 
   const running = busy || status.running;
   return (
-    <div style={{ display: "flex", alignItems: "center", gap: 12, flexWrap: "wrap", background: "#fff", border: "1px solid #e5e5e5", borderRadius: 10, padding: "12px 16px" }}>
-      <div style={{ flex: 1, minWidth: 200 }}>
-        <div style={{ fontSize: 13, color: "#666" }}>CRM data last synced</div>
-        <div style={{ fontWeight: 600 }}>
-          {status.lastRefreshedAt ? (when ?? "…") : "Never. Click Sync CRM data to load it."}
-        </div>
-        <div style={{ fontSize: 12, color: "#667085", marginTop: 2 }}>Your data also syncs automatically every night.</div>
-        {message && <div style={{ fontSize: 13, marginTop: 4, color: message.error ? "#b42318" : "#067647" }}>{message.text}</div>}
+    <div style={{ display: "flex", alignItems: "center", gap: 14, flexWrap: "wrap", background: "#f9fafb", border: "1px solid #eaecf0", borderRadius: 12, padding: "10px 14px" }}>
+      <span style={{ width: 36, height: 36, borderRadius: 10, background: "#eef2ff", color: "#1f4fd1", display: "inline-flex", alignItems: "center", justifyContent: "center", flex: "none" }}><Icon name="sync" /></span>
+      <div style={{ flex: 1, minWidth: 220, fontSize: 14 }}>
+        <span style={{ color: "#475467" }}>CRM data last synced </span>
+        <b>{status.lastRefreshedAt ? (when ?? "…") : "never. Click Sync CRM data to load it."}</b>
+        <div style={{ fontSize: 12, color: "#667085" }}>Your data also syncs automatically every night.</div>
+        {message && <div role="status" style={{ fontSize: 13, marginTop: 2, color: message.error ? "#b42318" : "#067647" }}>{message.text}</div>}
       </div>
       <button
         onClick={refresh}
         disabled={running}
-        style={{ padding: "8px 14px", borderRadius: 8, border: "1px solid #1f4fd1", background: running ? "#e8edfb" : "#1f4fd1", color: running ? "#1f4fd1" : "#fff", cursor: running ? "default" : "pointer", fontSize: 14 }}
+        style={{ height: 36, padding: "0 14px", borderRadius: 10, border: "1px solid #d0d5dd", background: "#fff", color: running ? "#667085" : "#101828", cursor: running ? "default" : "pointer", fontSize: 14, fontWeight: 600 }}
       >
         {running ? "Syncing… (can take a few minutes)" : "Sync CRM data"}
       </button>
