@@ -1,0 +1,174 @@
+# Report Builder: help
+
+Build your own reports on your MeasureSquare CRM data: pick what to report on, the columns, filters, groupings and
+totals, then save, run and export. Reports always use your company's latest synced data ("Data as of" on every
+report). Nothing you do here changes anything in the CRM.
+
+## Your reports page
+
+Your home page lists:
+
+- **Ready-made reports**: reports MeasureSquare made (marked *Created by MeasureSquare*). Open them, export them, or
+  **Duplicate** one to make your own version. You can't change the originals; MeasureSquare keeps them up to date.
+- **Custom reports**: reports you and your colleagues built.
+- **Sync CRM data** brings in the latest changes from the CRM (usually under a minute). Data also syncs every night.
+  If the last sync was less than 15 minutes ago, it asks you to confirm first.
+
+## Build a report
+
+Click **Build a report**. The steps are on the left; the preview on the right updates when you click **Preview**.
+
+1. **What to report on**: Jobs, Invoices, Purchase Orders or Work Orders. (Bids, Quotes and Change Orders are coming.)
+   Changing this later clears the other steps.
+2. **Columns**: the fields to show, in order (up to 30). Use ↑ ↓ to reorder; give a column its own heading if you like.
+3. **Filters**: which records to include (up to 20). For example *Status is any of Sent, Paid*, *Balance greater than 0*,
+   *Invoice Date this year*. Tick **Ask when running** to let whoever runs the report choose the value each time.
+4. **Group rows by**: up to two levels, e.g. Company, then Job. Dates can be grouped by day, week, month, quarter or year.
+   Each group gets a subtotal and the report a grand total.
+5. **Split into columns by**: turns one field into columns, e.g. one column per month, or per Aging bucket.
+6. **Values (totals)**: what to add up: Sum, Count, Count distinct, Average, Minimum or Maximum of a field. A value can
+   have its own condition, e.g. *Sum of Amount where Status is Paid*.
+7. **Calculated**: your own formulas with + − × ÷ and brackets, on fields (a calculated column, per row) or on values (a
+   calculated total), e.g. `contract_total - pre_tax_total`. Blanks count as 0; dividing by zero shows "–".
+8. **Sort and limit**: sort by up to three columns or values; optionally keep only the top N (up to 1,000).
+9. **Chart**: a bar or line chart of one or two values.
+
+The date control above the preview picks the date range quickly (This month, Last quarter, This year…); it's the same
+as a date filter.
+
+### Save and share
+
+- Type a title (otherwise it's named from your choices) and an optional description.
+- **Shared with my company** (the default): everyone in your company can see, run, export and duplicate it.
+  **Only me**: only you see it.
+- Only the person who created a report can change or delete it. Colleagues can **Save my copy** to make their own.
+- **Save as a new report** keeps the original as it is.
+
+### Run and export
+
+Open a report from the home page to run it on the latest data. If it has *Ask when running* filters, fill them in and
+click **Run**.
+
+- **Download Excel**: a header block (report, company, who ran it, report date, data as of, filters), typed values
+  (numbers, money and dates you can calculate with), subtotals and totals as Excel formulas, links to the CRM records,
+  and a **Notes** sheet that explains the report in words.
+- **CSV**: the matching records, one per row, for other tools.
+
+### Limits
+
+- A report can read up to 50,000 records; narrow it with filters if it has more. The preview shows the first 500 rows;
+  exports include them all.
+- Splitting into columns: up to 24 text values or 60 date columns.
+- Money is shown in dollars; percents as percents. Dates use your company's time zone.
+
+### Good to know
+
+- **Balance** = Amount − Paid − Credits Applied. **Days Past Due** and **Aging** count to the report date and are blank
+  when nothing is owed.
+- Invoices, Purchase Orders and Work Orders can use every field of their **Job** (shown as *Job: …*), e.g. *Job:
+  Pipeline* or *Job: Contract Total*.
+- Payments by date, Bills, Expenses and Inventory aren't available from the CRM yet; they show as *Coming soon*.
+
+## Fields
+
+### Jobs
+
+| Field | Type | Notes |
+|---|---|---|
+| Job | Text | Job # and Job Name together, e.g. “1042 - Smith Kitchen”; just the name when the job has no number. Links to the CRM record. |
+| Company | Text |  |
+| Contact | Text |  |
+| Pipeline | Text |  |
+| Stage | Text |  |
+| Owner | Text |  |
+| Estimator | Text |  |
+| Create Date | Date |  |
+| Bid Due Date | Date |  |
+| Closing Date | Date |  |
+| Expected Win Date | Date |  |
+| Won Date | Date |  |
+| Lost Date | Date |  |
+| Closed | Yes/No |  |
+| Closed Date | Date |  |
+| Amount | Money |  |
+| Contract Total | Money |  |
+| Contract Total With Change Order | Money |  |
+| Est. Material Cost | Money |  |
+| Est. Labor Cost | Money |  |
+| Est. Other Cost | Money |  |
+| Win Probability | Percent |  |
+| Lost Reason | Text |  |
+| Tags | List (tags) |  |
+
+### Invoices
+
+Plus every **Job** field (listed under Jobs), shown as *Job: …*, from the job the record belongs to.
+
+| Field | Type | Notes |
+|---|---|---|
+| Invoice | Text | Links to the CRM record. |
+| Invoice Date | Date |  |
+| Due Date | Date |  |
+| Status | Text |  |
+| Company | Text |  |
+| Contact | Text |  |
+| Owner | Text |  |
+| Deposit | Yes/No |  |
+| Pre-Tax | Money |  |
+| Tax | Money |  |
+| Amount | Money |  |
+| Paid | Money |  |
+| Credits Applied | Money |  |
+| Balance | Money | Amount − Paid − Credits Applied. |
+| Retainage | Money |  |
+| Retainage Due Date | Date |  |
+| Days Past Due | Number | Days from the due date to the report date, for invoices with an open balance; blank when nothing is owed. |
+| Aging | Text | Days past due for invoices with a Balance: Current (not yet due or no due date), 1–30, 31–60, 61–90, Over 90. Blank when nothing is owed. |
+| Terms | Text |  |
+| Job | Text | Job # and Job Name together, e.g. “1042 - Smith Kitchen”; just the name when the job has no number. Links to the CRM record. |
+
+### Purchase Orders
+
+Plus every **Job** field (listed under Jobs), shown as *Job: …*, from the job the record belongs to.
+
+| Field | Type | Notes |
+|---|---|---|
+| Order | Text | Links to the CRM record. |
+| Vendor | Text |  |
+| Company | Text |  |
+| Contact | Text |  |
+| Owner | Text |  |
+| Vendor Ref | Text |  |
+| Category | Text |  |
+| Status | Text |  |
+| Date | Date |  |
+| Delivery Date | Date |  |
+| Pre-Tax | Money |  |
+| Amount | Money |  |
+| Job | Text | Job # and Job Name together, e.g. “1042 - Smith Kitchen”; just the name when the job has no number. Links to the CRM record. |
+
+### Work Orders
+
+Plus every **Job** field (listed under Jobs), shown as *Job: …*, from the job the record belongs to.
+
+| Field | Type | Notes |
+|---|---|---|
+| Work Order | Text | Links to the CRM record. |
+| Installer / Subcontractor | Text |  |
+| Company | Text |  |
+| Contact | Text |  |
+| Owner | Text |  |
+| Type | Text |  |
+| Status | Text |  |
+| Order Date | Date |  |
+| Time | Date |  |
+| End Time | Date |  |
+| Pre-Tax | Money |  |
+| Amount | Money |  |
+| Job | Text | Job # and Job Name together, e.g. “1042 - Smith Kitchen”; just the name when the job has no number. Links to the CRM record. |
+
+---
+
+*For MeasureSquare staff:* MeasureSquare reports (Ready-made reports made in the builder) are managed in **Admin →
+MeasureSquare reports**: build one with *+ New MeasureSquare report*, publish it, and give it to every company or assign
+it on each company's page. Admin → Report Builder shows each company's custom reports (read-only).

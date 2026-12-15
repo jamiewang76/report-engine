@@ -51,3 +51,22 @@ Reference implementations: `src/lib/reports/ar-aging/` (grouped main view, one d
 6. **Tests** (standard §9): known totals (hand-calculated), empty data, zero/negative amounts, missing dates, a bucket/date boundary, another org's rows never included, grand total = Σ subtotals = Σ detail rows, and an Excel test (header rows, sheet order, typed values, SUBTOTAL totals).
 7. **Run** `npm run typecheck`, `npm test`, `npm run build`; all must pass.
 8. **Review before `live`**: work through the review checklist in standard §9 (reconcile against the CRM, every calculated column defined in Notes, limitations bannered, useful defaults, Excel opens cleanly, the requesting customer has seen a sample, assigned only to the orgs that need it). Then set `status: "live"` and assign it in Admin.
+
+## Report Builder (Appwrite only, `STORE=postgres`)
+
+User help: [docs/report-builder.md](docs/report-builder.md). Customers build their own reports (templates) on the cached data; every signed-in company has it (decision 2026-12-14, no per-company assignment).
+
+| Piece | File |
+|---|---|
+| Field catalog per dataset (labels, types, Job fields, CRM links) | `src/lib/builder/catalog.ts` |
+| Template definition: schema, limits, validation, filter resolution | `src/lib/builder/template.ts` |
+| Engine (pure: filters → formulas → group/pivot → totals) and formulas | `src/lib/builder/engine.ts`, `formula.ts` |
+| Service behind every `/api/builder/*` route (auth, visibility, run cache, logging, exports) | `src/lib/builder/service.ts` |
+| Who sees/edits a template | `src/lib/builder/access.ts` (same rules in SQL + RLS on `report_templates`) |
+| Starters (code) and MeasureSquare reports (`ms_reports`, Super Admin-built, ids `ms-…`) | `src/lib/builder/starters.ts`, `msReports.ts` |
+| Excel / Notes in words | `src/lib/builder/excel.ts`, `describe.ts` |
+
+- Templates belong to one company and are never visible outside it; only the creator edits or deletes (soft delete). The company always comes from the session, never from the request.
+- MeasureSquare reports are given to every company (`audience 'all'`) or to assigned ones (`report_assignments.report_id = 'ms-' || id`); customers run/export/duplicate them, never change them; drafts are Super Admin only. Build them without company custom fields.
+- The engine and Excel are pure (no network, database or clock); a run reads only `store().cache(orgId)`. New datasets: add them to the catalog and the sync, not to the engine.
+- Appwrite migrations live in `db/appwrite/` and are applied with `npm run db:migrate` after showing the SQL; `npm run test:store` runs the live store tests (rolled back), `npm run db:verify` the schema/permission checks.
