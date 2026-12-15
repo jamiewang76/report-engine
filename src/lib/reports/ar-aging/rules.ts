@@ -37,8 +37,8 @@ export function termsFor(term: string | null | undefined, invoiceDate: string | 
 }
 
 export type ArInvoiceAmounts = {
-  amount: unknown; paid_amount: unknown; credit_applied: unknown; retainage_amount: unknown;
-  invoice_date: unknown; due_date: unknown;
+  amount?: unknown; paid_amount?: unknown; credit_applied?: unknown; retainage_amount?: unknown;
+  invoice_date?: unknown; due_date?: unknown;
 };
 
 export type ArFigures = {

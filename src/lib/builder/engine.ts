@@ -282,7 +282,7 @@ export function runTemplate(input: EngineInput): EngineResult {
     let val: unknown = null;
     if (f) {
       if (id.startsWith("job.")) val = rec.job ? normalize(f, readField(f, rec.job, ctx)) : f.type === "tags" ? [] : null;
-      else val = normalize(f, readField(f, rec.row, ctx));
+      else val = normalize(f, readField(f, rec.row, ctx, rec.job));
     }
     rec.v.set(id, val);
     return val;

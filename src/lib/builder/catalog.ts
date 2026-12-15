@@ -1,4 +1,5 @@
 import { daysBetween, isoDate, subMoney } from "@/lib/reports/format";
+import { BUCKETS as AR_BUCKETS, PRIORITIES, arFigures, priorityFor, termsFor, type ArFigures, type ArInvoiceAmounts } from "@/lib/reports/ar-aging/rules";
 
 /**
  * Report Builder field catalogs (B1). Only fields listed here can be used in a template (whitelist).
@@ -21,7 +22,8 @@ export type CacheRow = Record<string, unknown> & { raw?: Record<string, unknown>
 export type FieldSource =
   | { column: string }
   | { raw: string; cents?: boolean } // dotted path in the raw CRM record; cents → dollars
-  | { compute: (row: CacheRow, ctx: FieldContext) => unknown; columns: string[] };
+  /** `job`: the record's Job row (non-Job datasets), with at least `jobColumns`; null when it has no job. */
+  | { compute: (row: CacheRow, ctx: FieldContext, job?: CacheRow | null) => unknown; columns: string[]; jobColumns?: string[] };
 
 export type Field = {
   id: string;
@@ -134,6 +136,35 @@ const JOB_FIELDS: Field[] = [
 /** Aging buckets, in display order (same day boundaries as A/R Aging). */
 export const AGING = ["Current", "1–30", "31–60", "61–90", "Over 90"] as const;
 
+/**
+ * A/R fields: the built-in A/R Aging report's own rules (ar-aging/rules.ts), so a builder report on them matches it
+ * to the cent. Blank for invoices with nothing receivable (paid, credited, or a credit invoice).
+ */
+const AR_COLUMNS = ["amount", "paid_amount", "credit_applied", "retainage_amount", "invoice_date", "due_date"];
+const ar = (id: string, label: string, type: FieldType, pick: (f: ArFigures) => unknown, description: string, extra: Partial<Field> = {}): Field => ({
+  id, label, type, description, ...extra,
+  source: { columns: AR_COLUMNS, compute: (r, ctx) => { const f = arFigures(r as ArInvoiceAmounts, ctx.asOf); return f ? pick(f) : null; } },
+});
+const NO_CUSTOMER = "(No customer)";
+const AR_FIELDS: Field[] = [
+  {
+    id: "ar_customer", label: "A/R Customer/GC", type: "text",
+    source: { columns: ["account_name"], jobColumns: ["account_name"], compute: (r, _ctx, job) => (r.account_name as string) || (job?.account_name as string) || NO_CUSTOMER },
+    description: "The invoice's billed account, else its job's company; \"(No customer)\" when neither has one. Same as A/R Aging.",
+  },
+  ar("ar_total_open", "A/R Total Open", "money", (f) => f.totalOpen, "Amount − Paid − Credits Applied: everything still owed, retainage included. Same as A/R Aging's Total."),
+  ar("ar_open_balance", "A/R Open Balance", "money", (f) => f.openBalance, "A/R Total Open − A/R Retainage Held: collectible now. Same as A/R Aging's Open Balance."),
+  ar("ar_retainage_held", "A/R Retainage Held", "money", (f) => f.retainageHeld, "Unpaid retainage, up to the amount still owed (payments apply to the non-retainage part first). Same as A/R Aging."),
+  ar("ar_days_past_due", "A/R Days Past Due", "number", (f) => f.daysPastDue, "Report date − Due Date (the Invoice Date when there is no due date). Zero or negative = not yet due. Same as A/R Aging."),
+  ar("ar_bucket", "A/R Bucket", "text", (f) => f.bucket, "Current (not yet due), 1–30, 31–60, 61–90 or 90+ days past due, by A/R Days Past Due. Same as A/R Aging.", { order: [...AR_BUCKETS] }),
+  ar("ar_priority", "A/R Priority", "text", (f) => priorityFor(f.daysPastDue, f.openBalance, null), "High: 60+ days past due. Medium: 1–59 days. Low: current. Same as A/R Aging (no dollar threshold).", { order: [...PRIORITIES] }),
+  {
+    id: "ar_terms", label: "A/R Terms", type: "text",
+    source: { columns: ["payment_term", "invoice_date", "due_date"], compute: (r) => termsFor(r.payment_term as string | null, isoDate(r.invoice_date), isoDate(r.due_date)) },
+    description: "The invoice's payment terms, else worked out from its dates (\"Net 30\"; \"Due on receipt\"). Same as A/R Aging.",
+  },
+];
+
 const INVOICE_FIELDS: Field[] = [
   col("number", "Invoice", "text", { link: "invoice" }),
   col("invoice_date", "Invoice Date", "date"),
@@ -178,6 +209,7 @@ const INVOICE_FIELDS: Field[] = [
     description: "Days past due for invoices with a Balance: Current (not yet due or no due date), 1–30, 31–60, 61–90, Over 90. Blank when nothing is owed.",
   },
   col("payment_term", "Terms", "text"),
+  ...AR_FIELDS
 ];
 
 const PO_FIELDS: Field[] = [
@@ -298,7 +330,7 @@ export function catalogFor(dataset: DatasetId, customFields: readonly CustomFiel
 export const fieldMap = (fields: Field[]) => new Map(fields.map((f) => [f.id, f]));
 
 /** Read one field's value from a cache row (the job's row for `job.` fields is resolved by the engine). */
-export function readField(f: Field, row: CacheRow, ctx: FieldContext): unknown {
+export function readField(f: Field, row: CacheRow, ctx: FieldContext, job: CacheRow | null = null): unknown {
   const s = f.source;
   if ("column" in s) return row[s.column] ?? null;
   if ("raw" in s) {
@@ -308,7 +340,7 @@ export function readField(f: Field, row: CacheRow, ctx: FieldContext): unknown {
     if (s.cents) return num(v) == null ? null : Math.round(Number(v)) / 100;
     return v;
   }
-  return s.compute(row, ctx) ?? null;
+  return s.compute(row, ctx, job) ?? null;
 }
 
 /** Cache columns needed to read these fields. */

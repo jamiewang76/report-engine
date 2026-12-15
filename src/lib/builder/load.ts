@@ -73,8 +73,10 @@ export async function loadTemplateData(
     if (ds.jobLink.jobNumberColumn) ownCols.add(ds.jobLink.jobNumberColumn);
   }
   const rowsP = cache.selectWhere<CacheRow>(ds.table as CacheTable, [...ownCols].join(", "), pushdown(filters, fields, asOf));
-  const jobsP = jobFields.length && ds.jobLink
-    ? cache.selectAll<CacheRow>("deals", [...new Set(["org_id", "id", "job_number", ...columnsFor(jobFields)])].join(", "))
+  // Job columns: those of `job.` fields, plus any the record's own computed fields read from its job
+  const ownJobCols = own.flatMap((f) => ("compute" in f.source && f.source.jobColumns) || []);
+  const jobsP = (jobFields.length || ownJobCols.length) && ds.jobLink
+    ? cache.selectAll<CacheRow>("deals", [...new Set(["org_id", "id", "job_number", ...columnsFor(jobFields), ...ownJobCols])].join(", "))
     : Promise.resolve([] as CacheRow[]);
   const [rows, jobs] = await Promise.all([rowsP, jobsP]);
   return { rows, jobs };

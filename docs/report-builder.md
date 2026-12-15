@@ -104,6 +104,8 @@ click **Run**.
 
 Plus every **Job** field (listed under Jobs), shown as *Job: …*, from the job the record belongs to.
 
+The **A/R** fields follow the A/R Aging report's rules exactly, so a report built on them matches A/R Aging to the cent: retainage is held out of the buckets, and an invoice without a due date ages from its invoice date. (Balance, Days Past Due and Aging are the simpler versions: retainage included, no due date = Current.)
+
 | Field | Type | Notes |
 |---|---|---|
 | Invoice | Text | Links to the CRM record. |
@@ -125,6 +127,14 @@ Plus every **Job** field (listed under Jobs), shown as *Job: …*, from the job 
 | Days Past Due | Number | Days from the due date to the report date, for invoices with an open balance; blank when nothing is owed. |
 | Aging | Text | Days past due for invoices with a Balance: Current (not yet due or no due date), 1–30, 31–60, 61–90, Over 90. Blank when nothing is owed. |
 | Terms | Text |  |
+| A/R Customer/GC | Text | The invoice's billed account, else its job's company; "(No customer)" when neither has one. Same as A/R Aging. |
+| A/R Total Open | Money | Amount − Paid − Credits Applied: everything still owed, retainage included. Same as A/R Aging's Total. |
+| A/R Open Balance | Money | A/R Total Open − A/R Retainage Held: collectible now. Same as A/R Aging's Open Balance. |
+| A/R Retainage Held | Money | Unpaid retainage, up to the amount still owed (payments apply to the non-retainage part first). Same as A/R Aging. |
+| A/R Days Past Due | Number | Report date − Due Date (the Invoice Date when there is no due date). Zero or negative = not yet due. Same as A/R Aging. |
+| A/R Bucket | Text | Current (not yet due), 1–30, 31–60, 61–90 or 90+ days past due, by A/R Days Past Due. Same as A/R Aging. |
+| A/R Priority | Text | High: 60+ days past due. Medium: 1–59 days. Low: current. Same as A/R Aging (no dollar threshold). |
+| A/R Terms | Text | The invoice's payment terms, else worked out from its dates ("Net 30"; "Due on receipt"). Same as A/R Aging. |
 | Job | Text | Job # and Job Name together, e.g. “1042 - Smith Kitchen”; just the name when the job has no number. Links to the CRM record. |
 
 ### Purchase Orders
