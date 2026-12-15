@@ -1,5 +1,5 @@
 import type { ColumnDef, ReportDefinition } from "../types";
-import { COMMITTED_STATUS_NOTE, INVOICE_STATUS_NOTE } from "./statuses";
+import { COMMITTED_STATUS_NOTE, INVOICE_STATUS_NOTE } from "@/lib/reports/statuses";
 
 /**
  * Monthly Financial Summary (M&P Flooring, requested Nov 24, 2026). Built to docs/report-standard.md with the overrides
@@ -58,7 +58,7 @@ export const definition: ReportDefinition = {
   name: "Monthly Financial Summary",
   description: "Invoiced revenue and sales tax charged by month and year, with committed material and labor cost from purchase orders and work orders.",
   status: "live",
-  version: "1",
+  version: "2", // 2: A7 status mapping (invoices Billed/Partial Paid; POs Paid/Viewed/Partially Paid; WOs Sent/Viewed counted)
   requestedBy: ["M&P Flooring"],
   dataSources: {
     tables: ["invoices", "deals", "purchase_orders", "work_orders"],

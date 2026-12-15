@@ -4,7 +4,7 @@ import { parseFilters } from "../filters";
 import { detailsOf, type ReportBody, type Row, type TableResult } from "../types";
 import { build, orderDateOf, periodsOf, type FsConfig, type FsData } from "./build";
 import { definition } from "./definition";
-import { classifyStatus } from "./statuses";
+import { classifyStatus } from "@/lib/reports/statuses";
 import { AS_OF, DATA, ORDERS, ORG, TZ } from "./fixtures/data";
 
 const run = (q: Record<string, string | string[]> = { year: "2026" }, config: FsConfig = {}, data: FsData = DATA): ReportBody => {
@@ -208,7 +208,7 @@ describe("Financial Summary: periods, fiscal year and filters", () => {
   });
 
   it("version, filters and config are recorded in meta params for the event log", () => {
-    expect(run({ year: "2026", owner: "Sam Lee" }).meta).toMatchObject({ version: "1", params: { year: 2026, period: "month", owner: ["Sam Lee"], fiscalYearStartMonth: 1, depositHandling: "count_when_invoiced", showCommittedCost: true } });
+    expect(run({ year: "2026", owner: "Sam Lee" }).meta).toMatchObject({ version: "2", params: { year: 2026, period: "month", owner: ["Sam Lee"], fiscalYearStartMonth: 1, depositHandling: "count_when_invoiced", showCommittedCost: true } });
   });
 
   it("definition: live with a preview banner, overrides recorded with reasons", () => {

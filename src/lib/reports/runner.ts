@@ -70,6 +70,9 @@ export async function runReport(opts: {
   const grouping = pickGrouping(report, groupParam);
   const [data, who] = await Promise.all([report.load(s.orgId, filters), companyAndReporter(s)]);
   const body = report.build({ data, filters, config, asOf: filters.asOf ?? today, grouping, timeZone });
+  // Statuses a report couldn't classify (src/lib/reports/statuses.ts): also in its Notes and the view event's params.
+  const unrecognized = (body.meta.params as Record<string, unknown> | undefined)?.unrecognizedStatuses;
+  if (unrecognized) console.warn(`[statuses] ${report.id} org ${s.orgId}: unrecognized ${JSON.stringify(unrecognized)}`);
   const options = report.filterOptions?.(data, config) ?? {};
 
   return {

@@ -4,7 +4,7 @@ import { aggregate, sortRows } from "../grouping";
 import { invoiceUrl, jobUrl, purchaseOrderUrl, workOrderUrl } from "../crmLinks";
 import type { BuildInput, ColumnDef, DetailResult, FilterOption, KpiValue, ReportBody, Row } from "../types";
 import { COLUMNS, COMMITTED_COLUMNS, definition, type DepositHandling } from "./definition";
-import { classifyStatus, type RecordKind } from "./statuses";
+import { StatusTally, type RecordKind } from "@/lib/reports/statuses";
 
 /** One cached invoice, joined to its job (pipeline, owner, names). Shape returned by data.ts. */
 export type FsInvoice = {
@@ -140,12 +140,8 @@ export function build({ data, filters, config, timeZone }: BuildInput<FsData, Fs
     passesMulti(m.customer, customerOf(x)) && passesMulti(m.pipeline, x.pipeline_name) && passesMulti(m.owner, x.owner_name);
 
   // Statuses not in the mapping: not counted, but reported (Notes + event log) so they get mapped, not silently lost.
-  const unknown: Record<RecordKind, Map<string, number>> = { invoice: new Map(), po: new Map(), wo: new Map() };
-  const counted = (kind: RecordKind, status: string | null) => {
-    const c = classifyStatus(kind, status);
-    if (c === "unknown") unknown[kind].set(status ?? "", (unknown[kind].get(status ?? "") ?? 0) + 1);
-    return c === "counted";
-  };
+  const statuses = new StatusTally();
+  const counted = (kind: RecordKind, status: string | null) => statuses.counts(kind, status);
 
   // ---- Invoices in the selected year ----
   const invoiceRows: Row[] = [];
@@ -255,10 +251,7 @@ export function build({ data, filters, config, timeZone }: BuildInput<FsData, Fs
   notes.splice(3, 0, cfg.depositHandling === "exclude_deposit_invoices"
     ? "Deposit handling: deposit invoices are not counted; the final invoice bills the full amount, so revenue and tax are counted once, when the final invoice is dated."
     : "Deposit handling: deposit invoices are counted when invoiced; the CRM deducts invoiced deposits from the final invoice's totals, so each dollar is counted once.");
-  const unknownText = (["invoice", "po", "wo"] as const)
-    .filter((k) => unknown[k].size)
-    .map((k) => `${{ invoice: "Invoices", po: "Purchase orders", wo: "Work orders" }[k]}: ${[...unknown[k]].map(([s, n]) => `"${s}" (${n})`).join(", ")}`);
-  if (unknownText.length) notes.push(`Not counted (status not recognized; ask MeasureSquare to map it): ${unknownText.join("; ")}.`);
+  if (statuses.any) notes.push(`Not counted (status not recognized; ask MeasureSquare to map it): ${statuses.describe()}.`);
 
   return {
     kpis,
@@ -281,7 +274,7 @@ export function build({ data, filters, config, timeZone }: BuildInput<FsData, Fs
       grouping: "period",
       params: {
         year: fy, period: periodKind, ...cfg, ...m, window: w,
-        ...(unknownText.length ? { unrecognizedStatuses: Object.fromEntries((["invoice", "po", "wo"] as const).map((k) => [k, Object.fromEntries(unknown[k])])) } : {}),
+        ...(statuses.any ? { unrecognizedStatuses: statuses.toJSON() } : {}),
       },
     },
   };
