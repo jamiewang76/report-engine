@@ -32,10 +32,12 @@ export function kindOf(v: unknown): Kind | null {
   return "text";
 }
 
-/** "bid_date" → "Bid Date"; "jamie_s_field" → "Jamie's Field"; "contract__" → "Contract". */
+/** "bid_date" → "Bid Date"; "jamie_s_field" → "Jamie's Field"; "contract__" → "Contract"; "po" → "PO". */
 export function labelFromKey(key: string): string {
   const words = key.replace(/_s(?=_|$)/g, "'s").split(/_+/).filter(Boolean);
-  const label = words.map((w) => w.charAt(0).toUpperCase() + w.slice(1)).join(" ").trim();
+  // a short all-letter key is likely an abbreviation ("po" → "PO"); otherwise capitalize each word
+  const label = words.length === 1 && /^[a-z]{1,3}$/i.test(words[0]) ? words[0].toUpperCase()
+    : words.map((w) => w.charAt(0).toUpperCase() + w.slice(1)).join(" ").trim();
   return label || key;
 }
 

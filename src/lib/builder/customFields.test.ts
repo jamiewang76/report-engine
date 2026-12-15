@@ -45,6 +45,7 @@ describe("Job custom field discovery", () => {
     expect([kindOf("2026-01-31"), kindOf("12"), kindOf("12a"), kindOf({ name: "" }), kindOf("  ")]).toEqual(["date", "number", "text", null, null]);
     expect([customValue({ id: 1, name: "Kim" }), customValue([{ name: "A" }, { name: "B" }]), customValue(""), customValue(5)]).toEqual(["Kim", "A, B", null, 5]);
     expect(labelFromKey("hours_s")).toBe("Hours's");
+    expect([labelFromKey("po"), labelFromKey("sku_code"), labelFromKey("vendor")]).toEqual(["PO", "Sku Code", "Vendor"]);
   });
 
   it("a custom field works in a report: grouped by a choice field, filtered by a date field", () => {
