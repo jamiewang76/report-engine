@@ -196,8 +196,17 @@ Each dataset has a **field catalog**: field id, label, type (text, number, money
 10. **Links**: record number columns (Job #, Invoice #, PO #, WO #, Bid #, Quote #, CO #) link to the record in MeasureSquare CRM in a new tab. Job URL: `https://crm.measuresquare.com/crm/sales/deals/{dealId}`. ⏸ JAMIE: ask me for one sample URL of each other record type and use those patterns.
 11. **Save as template**: name (required), description (used as the report description in the header and Excel), visibility. Also: Duplicate, Edit, Delete (soft delete; restorable by Super Admin).
 
+### Customer homepage (Jamie, 2026-12-14)
+One page after sign-in, for every customer:
+- **Data card**: "Last synced {date time}" plus a **Sync CRM data** button (manual sync, 1 per 15 minutes per org) and a note that data also syncs **nightly**. Shown even before any report exists.
+- **Reports** (system, read-only): the starter templates (every org) and the built-in reports assigned to the org. Click to open and run. A starter can be saved as the user's own copy.
+- **Build a report** button → the builder.
+- **My reports**: templates the user created plus ones colleagues shared, with search and last-run time. For each: **Open** (run), **Export** (Excel / CSV), and, for the creator, **Rename**, **Edit** (opens the builder), **Duplicate**, **Delete**. Others' shared reports: Open, Export, Duplicate.
+- Every export carries the report's title and header block (Excel per the standard; CSV file named after the report).
+- Nightly sync on the Appwrite Site is A6; until then the Vercel cron / manual button keeps data current.
+
 ### Running a template
-- "My reports" page lists templates (shared + mine) beside the assigned built-in reports, with search and the last-run time.
+- The homepage's "My reports" section lists templates (shared + mine) beside the system reports, with search and the last-run time.
 - Running shows the standard report page: header block (title = template name, description, Company, Reporter, Report date, Filters + data as of), runtime prompts ("Ask when running" filters), optional chart, and the grouped/pivoted table with subtotals and grand total. Then Notes: the definition summary (dataset, filters, groupings, formulas) plus data limitations.
 - **Excel export** per the standard: Report sheet with the header block + chart/data + table (typed values, SUBTOTAL totals, frozen header, autofilter, hyperlinks on record numbers); Detail sheet with the underlying rows when grouped; Notes sheet.
 - Also offer **CSV** of the underlying rows (cheap and useful for customers who pivot in Excel themselves).
@@ -230,8 +239,8 @@ Write to report_events: template_create, template_update, template_delete, build
 - On the Reports page: the report-builder entry and which orgs have it.
 
 ### Starter templates
-Ship 3 read-only starter templates every builder org sees, which users can duplicate:
-1. Open invoices by customer, aged (Invoices; group Customer; pivot days-past-due buckets)
+Ship 3 read-only starter templates every org sees on its homepage (as "Reports"), which users can open, export and save as their own copy:
+1. Open invoices by company, aged (Invoices; group Company; pivot an "Aging" bucket field: Current, 1–30, 31–60, 61–90, Over 90 days past due)
 2. Jobs won by month by owner (Jobs; filter won date this year; group Owner; pivot won month; sum Contract total)
 3. Purchase orders by vendor by month (POs; group Vendor; pivot order month; sum Pre-tax)
 
@@ -304,17 +313,19 @@ The step-by-step builder from the spec (Dataset → Columns → Filters → Rows
 4. (Simeone Floors) Bids by owner → customer: open bids, total bids and open % = COUNT IF(open)/COUNT(all), by count and by amount. Then regroup it by month and re-sort it by open %, without rebuilding the report.
 Show that each matches a hand check on a small subset of the data.
 
-## B5. Running templates, "My reports", exports, links
-- My reports page, runtime prompts, standard report page rendering, chart
+## B5. Customer homepage, running templates, exports, links
+- Customer homepage (see "Customer homepage"): data card with last synced + Sync CRM data, system Reports, Build a report, My reports with Open / Export / Rename / Edit / Duplicate / Delete
+- Starter templates on every org's homepage (moved forward from B6)
+- Report page, runtime prompts, standard report page rendering, chart
 - Excel per the standard (with hyperlinks + chart or chart data) and CSV
 - CRM links (⏸ JAMIE for the sample URLs of other record types)
 
-**Acceptance:** save the 3 reports from B4; run each; export Excel and CSV; open the Excel and confirm the header block, typed values, SUBTOTAL totals, hyperlinks and Notes sheet; confirm the links open the right CRM records.
+**Acceptance:** the homepage shows last synced, Sync CRM data, the starters and My reports; rename a report from the homepage; save the 3 reports from B4; run each; export Excel and CSV; open the Excel and confirm the header block, typed values, SUBTOTAL totals, hyperlinks and Notes sheet; confirm the links open the right CRM records.
 
 ## B6. Starter templates + admin views
-Ship the 3 starter templates. Add the admin views (builder assignment, template counts, read-only definitions, template activity).
+(Starters moved to B5.) Add the admin views (builder assignment, template counts, read-only definitions, template activity).
 
-**Acceptance:** starters appear for a builder org and not for a non-builder org; duplicating a starter works; the admin views show my test org's templates.
+**Acceptance:** the admin views show my test org's templates. (Starter checks are in B5: they appear for every org; saving a copy works.)
 
 ## B7. Full verification + release
 Run the full test suite, typecheck and build, then an end-to-end walkthrough on the Appwrite deployment:

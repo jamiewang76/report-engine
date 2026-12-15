@@ -36,6 +36,8 @@ export type Field = {
   description?: string;
   /** Percent stored as 0–100 in the CRM. Inside the builder every percent is a fraction (0.25 = 25%). */
   percentOf100?: boolean;
+  /** Fixed display order for a text field's values (groups and split-into-columns), e.g. aging buckets. */
+  order?: string[];
 };
 
 export type Dataset = {
@@ -118,6 +120,9 @@ const JOB_FIELDS: Field[] = [
   },
 ];
 
+/** Aging buckets, in display order (same day boundaries as A/R Aging). */
+export const AGING = ["Current", "1–30", "31–60", "61–90", "Over 90"] as const;
+
 const INVOICE_FIELDS: Field[] = [
   col("number", "Invoice", "text", { link: "invoice" }),
   col("invoice_date", "Invoice Date", "date"),
@@ -147,6 +152,19 @@ const INVOICE_FIELDS: Field[] = [
       },
     },
     description: "Days from the due date to the report date, for invoices with an open balance; blank when nothing is owed.",
+  },
+  {
+    id: "aging", label: "Aging", type: "text", order: [...AGING],
+    source: {
+      columns: ["amount", "paid_amount", "credit_applied", "due_date"],
+      compute: (r, ctx) => {
+        if ((openBalance(r) ?? 0) <= 0) return null; // nothing owed: not aged
+        const due = isoDate(r.due_date);
+        const d = due ? daysBetween(due, ctx.asOf) : 0; // no due date: treated as current
+        return d <= 0 ? AGING[0] : d <= 30 ? AGING[1] : d <= 60 ? AGING[2] : d <= 90 ? AGING[3] : AGING[4];
+      },
+    },
+    description: "Days past due for invoices with a Balance: Current (not yet due or no due date), 1–30, 31–60, 61–90, Over 90. Blank when nothing is owed.",
   },
   col("payment_term", "Terms", "text"),
 ];

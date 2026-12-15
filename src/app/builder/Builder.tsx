@@ -3,6 +3,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { p } from "@/lib/basePath";
 import { DATE_PRESETS, GROUP_BUCKETS, LIMITS, OP_LABEL, OPS_BY_TYPE, PIVOT_BUCKETS } from "@/lib/builder/template";
 import ResultView, { type SlimResult } from "./ResultView";
+import Chart from "./Chart";
 import {
   AGG_LABEL, BUCKET_LABEL, btn, card, errorBox, FORMAT_LABEL, input, muted, noteBox, PRESET_LABEL,
   type Catalog, type CatalogDataset, type CatalogField,
@@ -248,7 +249,7 @@ export default function Builder({ catalog, initial, openStep }: { catalog: Catal
             {preview.errors && <ul style={{ margin: "6px 0 0", paddingLeft: 18 }}>{preview.errors.map((e, i) => <li key={i}>{e}</li>)}</ul>}
           </div>
         )}
-        {preview.state === "ok" && <div style={{ opacity: stale ? 0.55 : 1 }}><ResultView result={preview.result} /></div>}
+        {preview.state === "ok" && <div style={{ opacity: stale ? 0.55 : 1, display: "grid", gap: 12 }}><Chart result={preview.result} chart={def.chart} /><ResultView result={preview.result} /></div>}
         {preview.state === "ok" && def.filters.some((f) => f.ask && f.value === undefined) && (
           <div style={muted}>Filters that ask when running show all records here until a value is chosen.</div>
         )}
@@ -375,7 +376,7 @@ function FilterEditor({ f, fields, onChange, allowAsk }: { f: Filter; fields: Ca
 }
 
 /** Value input for one filter; produces exactly the shapes the server validates. Percents are typed as 25 for 25%. */
-function ValueInput({ field, op, value, onChange, optional }: { field: CatalogField; op: string; value: unknown; onChange: (v: unknown) => void; optional?: boolean }) {
+export function ValueInput({ field, op, value, onChange, optional }: { field: CatalogField; op: string; value: unknown; onChange: (v: unknown) => void; optional?: boolean }) {
   const t = field.type;
   const list = (s: string) => { const xs = s.split(",").map((x) => x.trim()).filter(Boolean); return xs.length ? xs : undefined; };
   const pct = t === "percent";

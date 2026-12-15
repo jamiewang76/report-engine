@@ -150,3 +150,37 @@ describe("builder UI", () => {
     expect(choosePivot(DEF, undefined, f, () => new Set())).toEqual({ pivot: undefined });
   });
 });
+
+describe("B5 pages", () => {
+  it("My reports: the creator gets Rename / Edit / Delete; a colleague's shared report only Open, Duplicate and downloads", async () => {
+    const { default: MyReports } = await import("../components/MyReports");
+    const base = { description: "", visibility: "org" as const, updatedAt: "2026-12-14T00:00:00Z", lastRunAt: null };
+    const html = render(<MyReports initial={[
+      { ...base, id: "t1", name: "Mine", createdBy: "Me", mine: true, canEdit: true },
+      { ...base, id: "t2", name: "Theirs", createdBy: "Bob", mine: false, canEdit: false },
+    ]} />);
+    const [mine, theirs] = html.split("Theirs");
+    for (const a of ["Rename", "Edit", "Delete", "Duplicate", "Excel", "CSV", "Open", "/my-reports/t1", "export?format=xlsx"]) expect(mine).toContain(a);
+    expect(theirs).toContain("Shared by Bob");
+    for (const a of ["Rename", ">Edit<", "Delete"]) expect(theirs).not.toContain(a);
+    expect(render(<MyReports initial={[]} />)).toContain("Build a report");
+  });
+
+  it("chart: one axis, a bar per group, legend only for two series, nothing without a chart", async () => {
+    const { default: Chart } = await import("./Chart");
+    const cat = await catalog();
+    const v = validateTemplate({ schemaVersion: 1, dataset: "invoices", groupBy: [{ field: "status" }],
+      values: [{ id: "total", agg: "sum", field: "amount", label: "Total" }, { id: "n", agg: "count", label: "Invoices" }] });
+    if (!v.ok) throw new Error(v.errors.join("; "));
+    const rows = [{ org_id: "A", id: "1", status: "Paid", amount: 10 }, { org_id: "A", id: "2", status: "Sent", amount: 5 }];
+    const r = runTemplate({ def: v.value, fields: v.fields, orgId: "A", rows, asOf: "2026-03-31" });
+    const one = render(<Chart result={r} chart={{ type: "bar", values: ["total"] }} />);
+    expect(one.match(/<path /g)).toHaveLength(2);
+    expect(one).not.toContain("border-radius:2px"); // no legend for one series
+    const two = render(<Chart result={r} chart={{ type: "line", values: ["total", "n"] }} />);
+    expect(two).toContain("Invoices");
+    expect(two.match(/<polyline /g)).toHaveLength(2);
+    expect(render(<Chart result={r} chart={undefined} />)).toBe("");
+    expect(cat.datasets.length).toBeGreaterThan(0);
+  });
+});

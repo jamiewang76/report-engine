@@ -7,6 +7,9 @@ import { COMING_SOON, DATASETS, CAPABILITIES, canGroup, canPivot, catalogFor, ty
 import { runTemplate, type EngineResult } from "./engine";
 import { loadTemplateData, type LoadedData } from "./load";
 import { resolveFilters, SCHEMA_VERSION, validateTemplate, type TemplateDefinition } from "./template";
+import { builderFileName, builderWorkbook } from "./excel";
+import { isStarterId, STARTERS, starterRow } from "./starters";
+import { fieldMap } from "./catalog";
 
 /**
  * Report Builder service: everything the /api/builder routes do, as plain functions over an injected store, so the
@@ -51,7 +54,7 @@ async function log(d: Deps, s: Session, action: EventAction, t: { id: string; na
 function publicTemplate(t: TemplateRow, s: Session) {
   return {
     id: t.id, name: t.name, description: t.description, visibility: t.visibility, definition: t.definition,
-    createdBy: t.created_by_name ?? "A colleague", mine: t.created_by === s.userId, canEdit: canEdit(t, { orgId: s.orgId, userId: s.userId }),
+    system: t.created_by === "system", createdBy: t.created_by_name ?? "A colleague", mine: t.created_by === s.userId, canEdit: canEdit(t, { orgId: s.orgId, userId: s.userId }),
     createdAt: t.created_at, updatedAt: t.updated_at, lastRunAt: t.last_run_at, runCount: t.run_count,
   };
 }
@@ -101,15 +104,23 @@ export async function getCatalog(d: Deps, s: Session | null): Promise<Reply> {
 
 // ---------- templates ----------
 
+/** A template the user can see: a starter (every org) or a stored one shared with them / their own. */
+async function visible(d: Deps, s: Session, id: string): Promise<TemplateRow | null> {
+  return isStarterId(id) ? starterRow(id, s.orgId) : d.store.templates.getVisible(s.orgId, s.userId, id);
+}
+
+/** The starter reports every org sees (read-only). */
+export const listStarters = (s: Session) => STARTERS.map((x) => publicTemplate(starterRow(x.id, s.orgId)!, s));
+
 export async function listTemplates(d: Deps, s: Session | null): Promise<Reply> {
   const g = gate(d, s); if (g) return g;
   const rows = await d.store.templates.listVisible(s!.orgId, s!.userId);
-  return { status: 200, body: { templates: rows.map((t) => publicTemplate(t, s!)) } };
+  return { status: 200, body: { templates: rows.map((t) => publicTemplate(t, s!)), starters: listStarters(s!) } };
 }
 
 export async function getTemplate(d: Deps, s: Session | null, id: string): Promise<Reply> {
   const g = gate(d, s); if (g) return g;
-  const t = await d.store.templates.getVisible(s!.orgId, s!.userId, id);
+  const t = await visible(d, s!, id);
   return t ? { status: 200, body: { template: publicTemplate(t, s!) } } : err(404, "Report not found");
 }
 
@@ -127,8 +138,9 @@ export async function createTemplate(d: Deps, s: Session | null, input: Template
 
 /** 404 when the user can't see it; 403 when they can see it but didn't create it. */
 async function editable(d: Deps, s: Session, id: string): Promise<{ t: TemplateRow } | { reply: Reply }> {
-  const t = await d.store.templates.getVisible(s.orgId, s.userId, id);
+  const t = await visible(d, s, id);
   if (!t) return { reply: err(404, "Report not found") };
+  if (isStarterId(id)) return { reply: err(403, "Standard reports can't be changed. Save your own copy to change it.") };
   if (!canEdit(t, { orgId: s.orgId, userId: s.userId })) return { reply: err(403, "Only the person who created this report can change or delete it. You can duplicate it instead.") };
   return { t };
 }
@@ -160,10 +172,10 @@ export async function deleteTemplate(d: Deps, s: Session | null, id: string): Pr
 /** Copy a template the user can see (shared or their own) as their own, shared with the company by default. */
 export async function duplicateTemplate(d: Deps, s: Session | null, id: string, input: { name?: unknown } = {}): Promise<Reply> {
   const g = gate(d, s); if (g) return g;
-  const src = await d.store.templates.getVisible(s!.orgId, s!.userId, id);
+  const src = await visible(d, s!, id);
   if (!src) return err(404, "Report not found");
   return createTemplate(d, s, {
-    name: input.name ?? `Copy of ${src.name}`.slice(0, 120), description: src.description, visibility: src.visibility, definition: src.definition,
+    name: input.name ?? (isStarterId(id) ? src.name : `Copy of ${src.name}`).slice(0, 120), description: src.description, visibility: src.visibility, definition: src.definition,
   });
 }
 
@@ -191,7 +203,7 @@ async function execute(d: Deps, s: Session, def: TemplateDefinition, params: Rec
   const timeZone = s.timeZone ?? DEFAULT_TIME_ZONE;
   const asOf = dateInTimeZone(at, timeZone);
   const dataAsOf = await d.store.syncRuns.lastOkFinishedAt(s.orgId);
-  if (!dataAsOf) return { status: 409, body: { error: "Your data is still being prepared. Click Refresh, then try again in a few minutes." } };
+  if (!dataAsOf) return { status: 409, body: { error: "Your data is still being prepared. Click Sync CRM data on the home page, then try again in a few minutes." } };
 
   const key = meta.cacheKey ? JSON.stringify([s.orgId, meta.cacheKey, params, dataAsOf, asOf]) : null;
   const hit = key ? runCache.get(key) : undefined;
@@ -222,13 +234,13 @@ const slim = (o: RunOutput) => (o.result.status === "ok" ? { ...o, result: { ...
 
 export async function runSaved(d: Deps, s: Session | null, id: string, params: unknown): Promise<Reply> {
   const g = gate(d, s); if (g) return g;
-  const t = await d.store.templates.getVisible(s!.orgId, s!.userId, id);
+  const t = await visible(d, s!, id);
   if (!t) return err(404, "Report not found");
   const p = paramsOf(params);
   const r = await execute(d, s!, t.definition as unknown as TemplateDefinition, p, { title: t.name, description: t.description, cacheKey: `${t.id}@${t.updated_at}` });
   if (r.status !== 200) return r;
   const out = r.body as RunOutput;
-  await d.store.templates.recordRun(s!.orgId, t.id);
+  if (!isStarterId(t.id)) await d.store.templates.recordRun(s!.orgId, t.id);
   await log(d, s!, "builder_run", t, { params: p, ms: out.ms, status: out.result.status }, out.result.rowCount);
   return { status: 200, body: slim(out) };
 }
@@ -252,7 +264,7 @@ export function csvCell(v: unknown): string {
 
 export async function exportCsv(d: Deps, s: Session | null, id: string, params: unknown): Promise<Reply<string | { error: string }> & { filename?: string }> {
   const g = gate(d, s); if (g) return g as Reply<{ error: string }>;
-  const t = await d.store.templates.getVisible(s!.orgId, s!.userId, id);
+  const t = await visible(d, s!, id);
   if (!t) return err(404, "Report not found") as Reply<{ error: string }>;
   const p = paramsOf(params);
   const r = await execute(d, s!, t.definition as unknown as TemplateDefinition, p, { title: t.name, description: t.description, cacheKey: `${t.id}@${t.updated_at}` });
@@ -262,6 +274,24 @@ export async function exportCsv(d: Deps, s: Session | null, id: string, params: 
   const cols = out.result.columns;
   const lines = [cols.map((c) => csvCell(c.label)).join(","), ...out.result.rows.map((row) => cols.map((c) => csvCell(row[c.ref])).join(","))];
   await log(d, s!, "builder_export_csv", t, { params: p }, out.result.rows.length);
-  const safe = t.name.replace(/[^A-Za-z0-9 _-]+/g, "").trim().replace(/\s+/g, "-").slice(0, 60) || "report";
-  return { status: 200, body: "﻿" + lines.join("\r\n") + "\r\n", filename: `${safe}-${out.header.reportDate}.csv` };
+  return { status: 200, body: "﻿" + lines.join("\r\n") + "\r\n", filename: builderFileName(t.name, out.header.company, out.header.reportDate, "csv") };
+}
+
+/** Excel per the standard (header block with the report's title, typed values, SUBTOTAL totals, hyperlinks, Notes). */
+export async function exportXlsx(d: Deps, s: Session | null, id: string, params: unknown): Promise<Reply<Buffer | { error: string }> & { filename?: string }> {
+  const g = gate(d, s); if (g) return g as Reply<{ error: string }>;
+  const t = await visible(d, s!, id);
+  if (!t) return err(404, "Report not found") as Reply<{ error: string }>;
+  const p = paramsOf(params);
+  const def = t.definition as unknown as TemplateDefinition;
+  const r = await execute(d, s!, def, p, { title: t.name, description: t.description, cacheKey: `${t.id}@${t.updated_at}` });
+  if (r.status !== 200) return r as Reply<{ error: string }>;
+  const out = r.body as RunOutput;
+  if (out.result.status !== "ok") return err(409, out.result.message) as Reply<{ error: string }>;
+  const custom = await (d.customFields?.(s!.orgId) ?? Promise.resolve([]));
+  const v = validateTemplate(def, custom); // defaults filled in (starters and older saves may omit empty lists)
+  if (!v.ok) return err(400, "The report has problems") as Reply<{ error: string }>;
+  const buf = await builderWorkbook({ header: out.header, result: out.result, def: v.value, fields: fieldMap(v.fields), rowNoun: DATASETS[v.value.dataset as DatasetId].label.toLowerCase() });
+  await log(d, s!, "builder_export_xlsx", t, { params: p }, out.result.rowCount);
+  return { status: 200, body: buf, filename: builderFileName(t.name, out.header.company, out.header.reportDate, "xlsx") };
 }

@@ -5,7 +5,7 @@ import type { Store, TemplateRow } from "@/lib/store/types";
 import { canEdit, canView } from "./access";
 import type { CacheRow } from "./catalog";
 import {
-  _clearRunCache, createTemplate, csvCell, deleteTemplate, duplicateTemplate, exportCsv, getCatalog, getTemplate,
+  _clearRunCache, createTemplate, csvCell, deleteTemplate, duplicateTemplate, exportCsv, exportXlsx, getCatalog, getTemplate,
   listTemplates, preview, runSaved, updateTemplate, type Deps,
 } from "./service";
 
@@ -102,7 +102,7 @@ describe("visibility, ownership and org scoping", () => {
       getTemplate(d, eve, template.id), updateTemplate(d, eve, template.id, { name: "x" }), deleteTemplate(d, eve, template.id),
       duplicateTemplate(d, eve, template.id), runSaved(d, eve, template.id, {}), exportCsv(d, eve, template.id, {}),
     ])) expect(r.status).toBe(404);
-    expect((await listTemplates(d, eve)).body).toEqual({ templates: [] });
+    expect(((await listTemplates(d, eve)).body as { templates: unknown[] }).templates).toEqual([]);
   });
 
   it("a colleague can see and run a shared template but not edit or delete it (403), and can duplicate it", async () => {
@@ -210,9 +210,82 @@ describe("running, logging and caching", () => {
     const { template } = await make(ann);
     const r = await exportCsv(deps(), ann, template.id, {});
     expect(r.status).toBe(200);
-    expect(r.filename).toBe("Open-invoices-2026-03-31.csv");
+    expect(r.filename).toBe("Open-invoices_A_2026-03-31.csv");
     expect(r.body).toBe('﻿Invoice,Amount\r\n"\'=HYPERLINK(""x"")",10\r\nINV-2,5.5\r\n');
     expect(store.events.at(-1)).toMatchObject({ action: "builder_export_csv", rowCount: 2 });
     expect([csvCell("+1"), csvCell("-x"), csvCell("@a"), csvCell(-5), csvCell(["a", "b"]), csvCell(true), csvCell(null)]).toEqual(["'+1", "'-x", "'@a", "-5", "a; b", "Yes", ""]);
+  });
+});
+
+describe("B5: starter reports, rename, Excel export", () => {
+  const STARTER = "starter-open-invoices-aged";
+
+  it("every org sees the 3 starters, read-only; they run, export, and save as the user's own copy", async () => {
+    const list = (await listTemplates(deps(), eve)).body as { starters: { id: string; system: boolean; canEdit: boolean }[] };
+    expect(list.starters.map((s) => s.id)).toEqual(["starter-open-invoices-aged", "starter-jobs-won-by-month", "starter-po-by-vendor-by-month"]);
+    expect(list.starters.every((s) => s.system && !s.canEdit)).toBe(true);
+    expect((await getTemplate(deps(), eve, STARTER)).status).toBe(200);
+    expect((await runSaved(deps(), ann, STARTER, {})).status).toBe(200);
+    for (const s of list.starters) expect((await exportXlsx(deps(), ann, s.id, {})).status).toBe(200); // starters omit empty lists: Excel must fill defaults
+    expect((await updateTemplate(deps(), ann, STARTER, { name: "x" })).status).toBe(403);
+    expect((await deleteTemplate(deps(), ann, STARTER)).status).toBe(403);
+    expect((await getTemplate(deps(), ann, "starter-nope")).status).toBe(404);
+    const copy = await duplicateTemplate(deps(), ann, STARTER);
+    expect(copy.status).toBe(201);
+    expect((copy.body as { template: { name: string; canEdit: boolean; system: boolean } }).template).toMatchObject({ name: "Open invoices by company, aged", canEdit: true, system: false });
+  });
+
+  it("the aged starter splits balances into Current, 1–30, 31–60, 61–90, Over 90, in that order", async () => {
+    const due = (d: string) => `${d}T00:00:00+00:00`;
+    const rows: CacheRow[] = [ // report date Mar 31, 2026
+      { org_id: "A", id: "a", number: "1", account_name: "Acme", amount: 100, paid_amount: 0, due_date: due("2026-04-15") }, // Current
+      { org_id: "A", id: "b", number: "2", account_name: "Acme", amount: 50, paid_amount: 10, due_date: due("2026-03-01") }, // 30 days: 1–30
+      { org_id: "A", id: "c", number: "3", account_name: "Beta", amount: 70, paid_amount: 0, due_date: due("2025-12-01") }, // 120: Over 90
+      { org_id: "A", id: "d", number: "4", account_name: "Beta", amount: 20, paid_amount: 20, due_date: due("2025-12-01") }, // paid: excluded
+    ];
+    const d = { ...deps(), load: async () => ({ rows, jobs: [] }) };
+    const r = (await runSaved(d, ann, STARTER, {})).body as { result: { pivot: { columns: { label: string }[] }; totals: { balance: number }; rowCount: number } };
+    expect(r.result.pivot.columns.map((c) => c.label)).toEqual(["Current", "1–30", "Over 90"]);
+    expect(r.result.rowCount).toBe(3);
+    expect(r.result.totals.balance).toBe(210);
+  });
+
+  it("rename: the creator changes only the name", async () => {
+    const { template } = await make(ann);
+    const r = await updateTemplate(deps(), ann, template.id, { name: "Renamed" });
+    expect((r.body as { template: { name: string; definition: unknown } }).template).toMatchObject({ name: "Renamed", definition: DEF });
+    expect((await updateTemplate(deps(), bob, template.id, { name: "Bob's" })).status).toBe(403);
+  });
+
+  it("Excel: header block with the title, typed values, SUBTOTAL totals, Detail with CRM links, Notes; logged", async () => {
+    const { template } = await make(ann, { name: "Invoices by status", description: "Totals by status", definition: {
+      ...DEF, groupBy: [{ field: "status" }], values: [{ id: "total", agg: "sum", field: "amount" }, { id: "avg", agg: "avg", field: "amount" }] } });
+    const r = await exportXlsx(deps(), ann, template.id, {});
+    expect(r.status).toBe(200);
+    expect(r.filename).toBe("Invoices-by-status_A_2026-03-31.xlsx");
+    const ExcelJS = (await import("exceljs")).default;
+    const wb = new ExcelJS.Workbook();
+    await wb.xlsx.load(r.body as unknown as ArrayBuffer);
+    expect(wb.worksheets.map((w) => w.name)).toEqual(["Report", "Detail", "Notes"]);
+    const ws = wb.getWorksheet("Report")!;
+    expect([1, 2, 3, 4, 5].map((i) => ws.getCell(`A${i}`).value)).toEqual(["Invoices by status", "Totals by status", "Company: Company A", "Reporter: Ann", "Report date: Mar 31, 2026"]);
+    expect(String(ws.getCell("A6").value)).toMatch(/^Filters: None \(all records\) · Data as of Mar 31, 2026/);
+    // find the table header row ("Status | Count | Sum of Amount | Average of Amount")
+    let head = 0;
+    ws.eachRow((row, n) => { if (row.getCell(1).value === "Status") head = n; });
+    expect(ws.getRow(head).values).toEqual([undefined, "Status", "Count", "Sum of Amount", "Average of Amount"]);
+    expect(ws.getRow(head + 1).values).toEqual([undefined, "Paid", 1, 5.5, 5.5]); // typed numbers
+    const total = ws.getRow(head + 3);
+    expect(total.getCell(1).value).toBe("Total");
+    expect(total.getCell(3).value).toMatchObject({ formula: `SUBTOTAL(9,C${head + 1}:C${head + 2})`, result: 15.5 });
+    expect(total.getCell(4).value).toBe(7.75); // an average isn't summed: computed for all rows
+    const detail = wb.getWorksheet("Detail")!;
+    expect(detail.getRow(1).values).toEqual([undefined, "Invoice", "Amount"]);
+    expect(detail.getCell("A3").value).toMatchObject({ text: "INV-2", hyperlink: expect.stringContaining("/crm/sales/invoices/i2") });
+    const notes = wb.getWorksheet("Notes")!;
+    const text: string[] = [];
+    notes.eachRow((row) => text.push(String(row.getCell(1).value ?? "")));
+    expect(text).toContain("How this report is built");
+    expect(store.events.at(-1)).toMatchObject({ action: "builder_export_xlsx", rowCount: 2 });
   });
 });

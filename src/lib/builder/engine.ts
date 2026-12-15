@@ -47,7 +47,7 @@ export type EngineGroup = {
   children: EngineGroup[];
 };
 export type OutColumn = { ref: string; label: string; format: "money" | "number" | "percent" | "date" | "text" | "boolean" | "tags"; link?: string };
-export type OutValue = { id: string; label: string; format: "money" | "number" | "percent" | "date"; summary: boolean; /** A plain count of records (no field, no "only where"): equals the group's record count. */ recordCount?: boolean };
+export type OutValue = { id: string; label: string; format: "money" | "number" | "percent" | "date"; summary: boolean; /** sum | count | count_distinct | avg | min | max (not for summary formulas). */ agg?: string; /** A plain count of records (no field, no "only where"): equals the group's record count. */ recordCount?: boolean };
 
 export type EngineResult =
   | { status: "too_many_rows" | "pivot_too_wide"; message: string; rowCount: number }
@@ -348,6 +348,13 @@ export function runTemplate(input: EngineInput): EngineResult {
     return { key: lc(v), label: String(v).trim() };
   };
   const isDateField = (field: string) => byId.get(field)?.type === "date";
+  /** Fixed order for fields that define one (e.g. Aging); null to fall back to alphabetical. Values not in the list go last. */
+  const byOrder = (field: string, a: string, b: string): number | null => {
+    const order = byId.get(field)?.order;
+    if (!order) return null;
+    const ia = order.indexOf(a), ib = order.indexOf(b);
+    return (ia < 0 ? order.length : ia) - (ib < 0 ? order.length : ib) || null;
+  };
 
   // pivot columns
   let pivotCols: { key: string; label: string }[] | undefined;
@@ -371,7 +378,7 @@ export function runTemplate(input: EngineInput): EngineResult {
         return { status: "pivot_too_wide", rowCount: recs.length,
           message: `"${byId.get(p.field)!.label}" has ${seen.size} different values; split-into-columns allows at most ${limits.maxTextPivotValues}. Filter it or choose another field.` };
       }
-      pivotCols = [...seen].map(([key, label]) => ({ key, label })).sort((a, b) => a.label.localeCompare(b.label, "en", { sensitivity: "base", numeric: true }));
+      pivotCols = [...seen].map(([key, label]) => ({ key, label })).sort((a, b) => byOrder(p.field, a.label, b.label) ?? a.label.localeCompare(b.label, "en", { sensitivity: "base", numeric: true }));
     }
     if (blank) pivotCols.push({ key: BLANK_KEY, label: BLANK_LABEL });
   }
@@ -392,7 +399,7 @@ export function runTemplate(input: EngineInput): EngineResult {
     const g = def.groupBy[level];
     const byDefault = [...nodes].sort((a, b) => {
       if (a.key === BLANK_KEY || b.key === BLANK_KEY) return a.key === b.key ? 0 : a.key === BLANK_KEY ? 1 : -1;
-      return isDateField(g.field) ? a.key.localeCompare(b.key) : a.label.localeCompare(b.label, "en", { sensitivity: "base", numeric: true });
+      return isDateField(g.field) ? a.key.localeCompare(b.key) : byOrder(g.field, a.label, b.label) ?? a.label.localeCompare(b.label, "en", { sensitivity: "base", numeric: true });
     });
     const s = def.sort.find((x) => def.values.some((v) => v.id === x.ref) || def.summaryFormulas.some((f) => f.id === x.ref) || x.ref === g.field);
     if (!s) return byDefault;
@@ -447,7 +454,7 @@ export function runTemplate(input: EngineInput): EngineResult {
       const fmt = v.format ?? (v.agg === "count" || v.agg === "count_distinct" ? "number" : t === "money" ? "money" : t === "percent" ? "percent" : t === "date" ? "date" : "number");
       const fl = v.field ? (byId.get(v.field)?.label ?? def.rowFormulas.find((x) => x.id === v.field)?.label ?? v.field) : null;
       const auto = v.agg === "count" && !fl ? "Count" : `${{ sum: "Sum", count: "Count", count_distinct: "Distinct", avg: "Average", min: "Min", max: "Max" }[v.agg]} of ${fl}`;
-      return { id: v.id, label: v.label ?? auto, format: fmt as OutValue["format"], summary: false, ...(v.agg === "count" && !v.field && !v.where?.length ? { recordCount: true } : {}) };
+      return { id: v.id, label: v.label ?? auto, format: fmt as OutValue["format"], summary: false, agg: v.agg, ...(v.agg === "count" && !v.field && !v.where?.length ? { recordCount: true } : {}) };
     }),
     ...def.summaryFormulas.map((sf) => ({ id: sf.id, label: sf.label, format: (sf.format === "text" ? "number" : sf.format) as OutValue["format"], summary: true })),
   ];
