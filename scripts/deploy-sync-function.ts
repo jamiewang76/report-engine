@@ -37,7 +37,7 @@ const SETTINGS = {
   entrypoint: "main.js",
   commands: "",
   runtimeSpecification: "s-1vcpu-1gb",
-  buildSpecification: "s-1vcpu-1gb",
+  buildSpecification: "s-2vcpu-2gb", // smallest build size Appwrite offers; the build has no steps (pre-bundled)
 };
 const VARS: { key: string; secret: boolean; fixed?: string; optional?: boolean }[] = [
   { key: "STORE", secret: false, fixed: "postgres" },
