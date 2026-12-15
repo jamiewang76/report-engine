@@ -452,7 +452,7 @@ function RowsStep({ def, fields, update }: { def: Def; fields: CatalogField[]; u
   const byId = new Map(fields.map((f) => [f.id, f]));
   return (
     <>
-      <div style={muted}>Up to two levels, e.g. Owner → Customer. Each group shows its count and values; blanks are grouped last as “(blank)”.</div>
+      <div style={muted}>Up to two levels, e.g. Owner → Company. Each group shows its count and values; blanks are grouped last as “(blank)”.</div>
       {def.groupBy.map((g, i) => (
         <Row key={i} onRemove={() => update({ groupBy: without(def.groupBy, i) })} onUp={i > 0 ? () => update({ groupBy: move(def.groupBy, i, -1) }) : undefined}>
           <div style={{ display: "flex", gap: 6 }}>
@@ -481,13 +481,13 @@ function PivotStep({ def, fields, update, takenIds }: { def: Def; fields: Catalo
   const groupFields = new Set(def.groupBy.map((g) => g.field));
   return (
     <>
-      <div style={muted}>Splits each row's numbers into columns, like a spreadsheet pivot table. Example: group rows by Customer, split into columns by Invoice date by month, and use Sum of Total in step 6: one row per customer, one column per month (Jan, Feb, Mar…), plus a Total column. Each column shows a number from step 6, so a Count is added for you if you have none (change it to Sum of Total, etc.). To list records under each month instead, use “Group rows by” (step 4).</div>
+      <div style={muted}>Splits each row's numbers into columns, like a spreadsheet pivot table. Example: group rows by Company, split into columns by Invoice Date by month, and use Sum of Amount in step 6: one row per company, one column per month (Jan, Feb, Mar…), plus a Total column. Each column shows a number from step 6, so a Count is added for you if you have none (change it to Sum of Amount, etc.). To list records under each month instead, use “Group rows by” (step 4).</div>
       <div style={{ display: "flex", gap: 6 }}>
         <FieldSelect fields={fields} value={def.pivot?.field} allowNone="None" filter={(f) => f.pivotable && !groupFields.has(f.id)}
           onChange={(id) => update(choosePivot(def, id || undefined, fields, takenIds))} />
         {def.pivot && <BucketSelect field={byId.get(def.pivot.field)} buckets={PIVOT_BUCKETS} value={def.pivot.bucket} onChange={(bucket) => update({ pivot: { ...def.pivot!, bucket } })} />}
       </div>
-      {def.pivot && !def.values.length && <div style={noteBox}>Each column needs a number to show. Add a value in step 6 (e.g. Count or Sum of Total).</div>}
+      {def.pivot && !def.values.length && <div style={noteBox}>Each column needs a number to show. Add a value in step 6 (e.g. Count or Sum of Amount).</div>}
     </>
   );
 }

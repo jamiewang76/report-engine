@@ -211,7 +211,7 @@ describe("running, logging and caching", () => {
     const r = await exportCsv(deps(), ann, template.id, {});
     expect(r.status).toBe(200);
     expect(r.filename).toBe("Open-invoices-2026-03-31.csv");
-    expect(r.body).toBe('﻿Invoice #,Total\r\n"\'=HYPERLINK(""x"")",10\r\nINV-2,5.5\r\n');
+    expect(r.body).toBe('﻿Invoice,Amount\r\n"\'=HYPERLINK(""x"")",10\r\nINV-2,5.5\r\n');
     expect(store.events.at(-1)).toMatchObject({ action: "builder_export_csv", rowCount: 2 });
     expect([csvCell("+1"), csvCell("-x"), csvCell("@a"), csvCell(-5), csvCell(["a", "b"]), csvCell(true), csvCell(null)]).toEqual(["'+1", "'-x", "'@a", "-5", "a; b", "Yes", ""]);
   });

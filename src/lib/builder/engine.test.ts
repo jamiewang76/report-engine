@@ -168,9 +168,9 @@ describe("aggregates", () => {
     }, INV);
     expect(r.totals).toEqual({ sum: 700.1, n: 5, dated: 4, customers: 2, avg: 140.02, min: 0, max: 300.05, first: "2026-01-15", last: "2026-03-31", open: 349.95 });
     expect(r.values.map((v) => [v.label, v.format])).toEqual([
-      ["Sum of Total", "money"], ["Count", "number"], ["Count of Invoice date", "number"], ["Distinct of Customer", "number"],
-      ["Average of Total", "money"], ["Min of Total", "money"], ["Max of Total", "money"], ["Min of Invoice date", "date"],
-      ["Max of Invoice date", "date"], ["Sum of Open balance", "money"],
+      ["Sum of Amount", "money"], ["Count", "number"], ["Count of Invoice Date", "number"], ["Distinct of Company", "number"],
+      ["Average of Amount", "money"], ["Min of Amount", "money"], ["Max of Amount", "money"], ["Min of Invoice Date", "date"],
+      ["Max of Invoice Date", "date"], ["Sum of Balance", "money"],
     ]);
   });
 
@@ -345,7 +345,7 @@ describe("pivot", () => {
     const v = validateTemplate({ schemaVersion: 1, dataset: "invoices", pivot: { field: "account_name" }, values: [{ id: "n", agg: "count" }] });
     if (!v.ok) throw new Error();
     const r = runTemplate({ def: v.value, fields: v.fields, orgId: ORG, rows: many, asOf: ASOF });
-    expect(r).toMatchObject({ status: "pivot_too_wide", message: expect.stringMatching(/"Customer" has 25 different values.*at most 24/) });
+    expect(r).toMatchObject({ status: "pivot_too_wide", message: expect.stringMatching(/"Company" has 25 different values.*at most 24/) });
     const d = validateTemplate({ schemaVersion: 1, dataset: "invoices", pivot: { field: "invoice_date", bucket: "month" }, values: [{ id: "n", agg: "count" }] });
     if (!d.ok) throw new Error();
     expect(runTemplate({ def: d.value, fields: d.fields, orgId: ORG, rows: many, asOf: ASOF }).status).toBe("pivot_too_wide"); // 12 years of months
@@ -374,7 +374,7 @@ describe("job fields, columns and sorting", () => {
       sort: [{ ref: "account_name", dir: "desc" }, { ref: "amount", dir: "desc" }],
       topN: 3,
     }, INV);
-    expect(r.columns.map((c) => [c.label, c.format])).toEqual([["Invoice #", "text"], ["Client", "text"], ["Total", "money"]]);
+    expect(r.columns.map((c) => [c.label, c.format])).toEqual([["Invoice", "text"], ["Client", "text"], ["Amount", "money"]]);
     expect(r.rows.map((x) => x.number)).toEqual(["INV-3", "INV-4", "INV-2"]);
     expect(r.rowCount).toBe(5);
   });

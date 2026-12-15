@@ -221,7 +221,7 @@ describe("template validation: invalid definitions name the problem", () => {
 
   it("unknown fields, by dataset (and Job fields need the job. prefix)", () => {
     expect(errs({ dataset: "invoices", columns: [{ ref: "vendor_name" }] })).toEqual(['Column 1: "vendor_name" isn\'t a field of Invoices']);
-    expect(errs({ dataset: "invoices", columns: [{ ref: "owner_name" }] })[0]).toMatch(/isn't a field of Invoices/);
+    expect(errs({ dataset: "invoices", columns: [{ ref: "pipeline_name" }] })[0]).toMatch(/isn't a field of Invoices/);
     expect(errs({ dataset: "jobs", columns: [{ ref: "custom.nope" }] }, CUSTOM)[0]).toMatch(/"custom.nope" isn't a field of Jobs/);
   });
 
@@ -241,11 +241,11 @@ describe("template validation: invalid definitions name the problem", () => {
       ],
     });
     expect(e).toEqual([
-      'Filter 1 ("Due date"): "contains" isn\'t available for dates',
-      'Filter 2 ("Total" between): needs two numbers, low to high',
-      'Filter 3 ("Due date" on): needs a date (YYYY-MM-DD)',
-      'Filter 4 ("Due date" relative date): needs a number of days (1–3650)',
-      expect.stringMatching(/^Filter 5 \("Due date" relative date\): needs one of: today/),
+      'Filter 1 ("Due Date"): "contains" isn\'t available for dates',
+      'Filter 2 ("Amount" between): needs two numbers, low to high',
+      'Filter 3 ("Due Date" on): needs a date (YYYY-MM-DD)',
+      'Filter 4 ("Due Date" relative date): needs a number of days (1–3650)',
+      expect.stringMatching(/^Filter 5 \("Due Date" relative date\): needs one of: today/),
       'Filter 6 ("Status" is any of): needs a list of 1–100 values',
       'Filter 7 ("Status" is): needs a value (up to 200 characters)',
       'Filter 8 ("Deposit" is yes): takes no value',
@@ -307,9 +307,9 @@ describe("template validation: invalid definitions name the problem", () => {
       chart: { type: "line", values: ["nope"] },
     });
     expect(e).toEqual(expect.arrayContaining([
-      'Columns: "Invoice #" added more than once',
-      'Row grouping 1: "Total" can\'t be grouped (only text, date and yes/no fields)',
-      'Row grouping 2: choose how to group "Invoice date" (day, week, month, quarter or year)',
+      'Columns: "Invoice" added more than once',
+      'Row grouping 1: "Amount" can\'t be grouped (only text, date and yes/no fields)',
+      'Row grouping 2: choose how to group "Invoice Date" (day, week, month, quarter or year)',
       'Split into columns by: "Status" isn\'t a date, so it can\'t be split by month',
       "Split into columns by: add at least one value (e.g. a sum or count) to show in the columns",
       'Sort 1: "Tax" isn\'t a column, value, summary formula or grouping in this report',

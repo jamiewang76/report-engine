@@ -116,7 +116,7 @@ describe("builder UI", () => {
     expect(r.rows.map((x) => [x.number, x.__g])).toEqual([["INV-1", [keys.get("Acme")]], ["INV-2", [keys.get("Acme")]], ["INV-3", [keys.get("(blank)")]]]);
     const html = render(<ResultView result={{ ...r, rows: undefined } as never} />);
     expect(html).toContain("Open a group to see its records.");
-    expect(html).toMatch(/<th[^>]*>Invoice #<\/th>/);
+    expect(html).toMatch(/<th[^>]*>Invoice<\/th>/);
     expect(html).not.toContain("matching records</button>");
   });
 
