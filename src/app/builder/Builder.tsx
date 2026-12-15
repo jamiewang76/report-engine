@@ -4,6 +4,7 @@ import { p } from "@/lib/basePath";
 import { DATE_PRESETS, GROUP_BUCKETS, LIMITS, OP_LABEL, OPS_BY_TYPE, PIVOT_BUCKETS } from "@/lib/builder/template";
 import ResultView, { type SlimResult } from "./ResultView";
 import Chart from "./Chart";
+import { Icon, type IconName } from "../components/icons";
 import {
   AGG_LABEL, BUCKET_LABEL, btn, card, errorBox, FORMAT_LABEL, input, muted, noteBox, PRESET_LABEL,
   type Catalog, type CatalogDataset, type CatalogField,
@@ -42,6 +43,53 @@ const STEP_TITLE: Record<Step, string> = {
   dataset: "What to report on", columns: "Columns", filters: "Filters", rows: "Group rows by", pivot: "Split into columns by",
   values: "Values (totals)", calculated: "Calculated", sort: "Sort and limit", chart: "Chart",
 };
+
+const STEP_ICON: Record<Step, IconName> = {
+  dataset: "layers", columns: "columns", filters: "filter", rows: "rows", pivot: "split", values: "sigma", calculated: "fx", sort: "sort", chart: "chart",
+};
+const bigBtn = (kind: "primary" | "plain", disabled = false): React.CSSProperties => ({
+  ...btn(kind, disabled), display: "inline-flex", alignItems: "center", gap: 6, padding: "8px 14px", borderRadius: 10, fontSize: 14, fontWeight: 600,
+});
+
+/** The date each kind of record is usually reported by: the preview's date control starts on it. */
+const MAIN_DATE: Record<string, string> = {
+  jobs: "created_on", invoices: "invoice_date", purchase_orders: "order_date", work_orders: "order_date", bids: "estimate_date", quotes: "estimate_date", change_orders: "co_date",
+};
+export const RANGES: { id: string; label: string; value: { preset: string; n?: number } }[] = [
+  { id: "this_month", label: "This month", value: { preset: "this_month" } },
+  { id: "last_month", label: "Last month", value: { preset: "last_month" } },
+  { id: "last_30", label: "Last 30 days", value: { preset: "last_n_days", n: 30 } },
+  { id: "last_90", label: "Last 90 days", value: { preset: "last_n_days", n: 90 } },
+  { id: "this_quarter", label: "This quarter", value: { preset: "this_quarter" } },
+  { id: "last_quarter", label: "Last quarter", value: { preset: "last_quarter" } },
+  { id: "year_to_date", label: "Year to date", value: { preset: "year_to_date" } },
+  { id: "this_year", label: "This year", value: { preset: "this_year" } },
+  { id: "last_year", label: "Last year", value: { preset: "last_year" } },
+];
+
+/**
+ * The preview's date control drives the report's first date filter that isn't asked when running ("all" = none).
+ * A date filter the control can't show (a fixed range, before/after, other N) reads as "custom" and is left to step 3.
+ */
+export function dateControl(def: Pick<Def, "dataset" | "filters">, ds: { fields: CatalogField[] }) {
+  const fields = ds.fields.filter((f) => f.type === "date" && f.filterable);
+  const isDate = (id: string) => fields.some((f) => f.id === id);
+  const index = def.filters.findIndex((f) => isDate(f.field) && !f.ask && !!f.op);
+  const main = fields.find((f) => f.id === MAIN_DATE[def.dataset]) ?? fields[0];
+  if (index < 0) return { fields, index, field: main?.id ?? "", range: "all" };
+  const f = def.filters[index];
+  const v = f.value as { preset?: string; n?: number } | undefined;
+  const r = f.op === "preset" && v ? RANGES.find((x) => x.value.preset === v.preset && (x.value.n ?? null) === (v.n ?? null)) : undefined;
+  return { fields, index, field: f.field, range: r?.id ?? "custom" };
+}
+
+/** The filters after choosing a date field and range in the preview's date control. */
+export function withDateRange(def: Pick<Def, "filters">, index: number, field: string, range: string): Pick<Def, "filters"> {
+  const r = RANGES.find((x) => x.id === range);
+  if (!r) return { filters: index < 0 ? def.filters : def.filters.filter((_, i) => i !== index) }; // All time
+  const f: Filter = { field, op: "preset", value: { ...r.value } };
+  return { filters: index < 0 ? [f, ...def.filters] : def.filters.map((x, i) => (i === index ? f : x)) };
+}
 
 const emptyDef = (dataset: string, fields: CatalogField[]): Def => ({
   schemaVersion: 1, dataset,
@@ -87,6 +135,8 @@ export default function Builder({ catalog, initial, openStep }: { catalog: Catal
   const [named, setNamed] = useState(!!initial); // the user typed a title (saved reports keep theirs)
   const [showDetails, setShowDetails] = useState(!!initial?.description);
   const [downloading, setDownloading] = useState<string | null>(null);
+  const [tab, setTab] = useState<"preview" | "data">("preview");
+  const [pickedDate, setPickedDate] = useState<string | null>(null); // the date field chosen while on All time
   const [preview, setPreview] = useState<Preview>({ state: "idle" });
 
   const ds: CatalogDataset = catalog.datasets.find((d) => d.id === def.dataset) ?? firstDs;
@@ -227,90 +277,147 @@ export default function Builder({ catalog, initial, openStep }: { catalog: Catal
     }
   };
 
+  const ok = preview.state === "ok" ? preview.result : null;
+  const tabs = !!ok && ok.status === "ok" && (ok.groups.length > 0 || !!ok.pivot) && ok.columns.length > 0; // a summary and a records list
+  const control = dateControl(def, ds);
+  const dr = control.index < 0 && pickedDate && control.fields.some((x) => x.id === pickedDate) ? { ...control, field: pickedDate } : control;
+  function setDates(field: string, range: string) {
+    if (range === "all" && dr.index < 0) { setPickedDate(field); return; } // nothing to filter yet: remember the field
+    const patch = range === "custom"
+      ? { filters: def.filters.map((x, i) => (i === dr.index ? { ...x, field } : x)) } // keep the custom range, on the other date
+      : withDateRange(def, dr.index, field, range);
+    update(patch);
+    if (preview.state !== "idle") void runPreview({ ...def, ...patch }); // a date change re-runs at once
+  }
+
   return (
-    <div style={{ display: "flex", gap: 20, alignItems: "flex-start", flexWrap: "wrap" }}>
-      <div style={{ flex: "0 1 460px", minWidth: 320, display: "grid", gap: 8 }}>
-        <div style={{ display: "flex", justifyContent: "space-between", alignItems: "baseline", gap: 8 }}>
+    <div style={{ display: "grid", gap: 14 }}>
+      <div style={{ ...card, padding: "12px 16px", display: "flex", alignItems: "center", gap: 14, flexWrap: "wrap", position: "sticky", top: 0, zIndex: 5, boxShadow: "0 1px 3px rgba(16,24,40,.06)" }}>
+        <a href={p("/")} aria-label="Back to reports" title="Back to reports" style={{ color: "#475467", display: "inline-flex", padding: 6, borderRadius: 8 }}><Icon name="back" size={22} /></a>
+        <div style={{ flex: "1 1 320px", minWidth: 0, display: "grid", gap: 4 }}>
           <input aria-label="Report title" value={title} maxLength={120} placeholder={autoTitle(def, ds)}
             onChange={(e) => { setMeta({ ...meta, name: e.target.value }); setNamed(e.target.value.trim() !== ""); setDirty(true); setSaveMsg(null); }}
             title="Named from your choices until you type your own title"
-            style={{ fontSize: 20, fontWeight: 700, border: "1px solid transparent", borderBottom: "1px dashed #d0d5dd", borderRadius: 0, padding: "2px 0", flex: 1, minWidth: 0, background: "none", font: "inherit", fontFamily: "inherit" }} />
-          <span style={{ display: "flex", gap: 12, alignItems: "baseline" }}>
-            {meta.id && !dirty && <a href={p(`/my-reports/${meta.id}`)} style={btn("link")}>Open report →</a>}
-            <button type="button" style={{ ...btn("link"), color: "#b42318" }} onClick={() => setConfirmReset(true)}>Reset</button>
-          </span>
-        </div>
-        {confirmReset && (
-          <div style={{ ...noteBox, display: "flex", gap: 8, alignItems: "center", flexWrap: "wrap" }}>
-            <span style={{ flex: 1 }}>Clear every step back to the default?</span>
-            <button type="button" style={btn("danger")} onClick={reset}>Yes, reset</button>
-            <button type="button" style={btn()} onClick={() => setConfirmReset(false)}>Cancel</button>
+            style={{ fontSize: 22, fontWeight: 700, color: "#101828", border: "1px solid transparent", borderBottom: "1px dashed #d0d5dd", padding: "2px 0", width: "100%", background: "none", fontFamily: "inherit", outline: "none" }} />
+          <div style={{ display: "flex", gap: 12, alignItems: "center", flexWrap: "wrap", fontSize: 13 }}>
+            <select aria-label="Who can see it" style={input} value={meta.visibility} onChange={(e) => { setMeta({ ...meta, visibility: e.target.value as Meta["visibility"] }); setDirty(true); }}>
+              <option value="org">Shared with my company</option>
+              <option value="private">Only me</option>
+            </select>
+            {!showDetails && <button type="button" style={btn("link")} onClick={() => setShowDetails(true)}>+ Add a description</button>}
+            <span style={muted}>{!named ? "Named from your choices; type to rename." : meta.id ? (dirty ? "Unsaved changes" : "Saved") : "Not saved yet"}</span>
+            {canOverwrite && <button type="button" disabled={busy} style={btn("link", busy)} onClick={() => save(true)} title="Keeps the saved one as it is">Save as a new report</button>}
           </div>
-        )}
-        <div style={{ display: "flex", gap: 12, alignItems: "center", flexWrap: "wrap", fontSize: 13 }}>
-          <select aria-label="Who can see it" style={input} value={meta.visibility} onChange={(e) => { setMeta({ ...meta, visibility: e.target.value as Meta["visibility"] }); setDirty(true); }}>
-            <option value="org">Shared with my company</option>
-            <option value="private">Only me</option>
-          </select>
-          {!showDetails && <button type="button" style={btn("link")} onClick={() => setShowDetails(true)}>+ Add a description</button>}
-          {!named && <span style={muted}>Named from your choices; type to rename.</span>}
         </div>
-        {showDetails && (
-          <textarea aria-label="Description" placeholder="Description (optional): shown under the title and in exports" style={{ ...input, minHeight: 44, fontFamily: "inherit" }}
-            value={meta.description} maxLength={2000} onChange={(e) => { setMeta({ ...meta, description: e.target.value }); setDirty(true); }} />
-        )}
-        {!meta.canEdit && <div style={noteBox}>A colleague created this report. You can change it here and save your own copy.</div>}
-        {STEPS.map((s, i) => (
-          <section key={s} style={{ ...card, padding: 0 }}>
-            <button type="button" onClick={() => setStep(step === s ? null : s)} aria-expanded={step === s}
-              style={{ width: "100%", display: "flex", gap: 10, alignItems: "center", padding: "10px 14px", border: "none", background: "none", cursor: "pointer", textAlign: "left", font: "inherit" }}>
-              <span style={{ width: 22, height: 22, borderRadius: 999, background: step === s ? "#1f4fd1" : "#eef2ff", color: step === s ? "#fff" : "#1f4fd1", fontSize: 12, display: "inline-flex", alignItems: "center", justifyContent: "center", flex: "none" }}>{i + 1}</span>
-              <span style={{ fontWeight: 600, fontSize: 14 }}>{STEP_TITLE[s]}</span>
-              <span style={{ ...muted, marginLeft: "auto", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap", maxWidth: 220 }}>{summary[s]}</span>
-            </button>
-            {step === s && <div style={{ padding: "0 14px 14px", display: "grid", gap: 10 }}>{editor(s)}</div>}
-          </section>
-        ))}
+        <div style={{ display: "flex", gap: 8, alignItems: "center", flexWrap: "wrap" }}>
+          <button type="button" style={{ ...btn("link"), color: "#b42318", marginRight: 6 }} onClick={() => setConfirmReset(true)}>Reset</button>
+          <button type="button" disabled={!!downloading} style={{ ...bigBtn("plain", !!downloading) }} onClick={() => download("xlsx")}><Icon name="download" size={16} />{downloading === "xlsx" ? "Preparing…" : "Excel"}</button>
+          <button type="button" disabled={!!downloading} style={{ ...bigBtn("plain", !!downloading) }} onClick={() => download("csv")}><Icon name="download" size={16} />{downloading === "csv" ? "Preparing…" : "CSV"}</button>
+          <button type="button" disabled={busy} style={bigBtn("primary", busy)} onClick={() => save(!canOverwrite && !!meta.id)}>
+            <Icon name="save" size={16} />{saving ? "Saving…" : meta.id && !canOverwrite ? "Save my copy" : "Save report"}
+          </button>
+        </div>
       </div>
 
-      <div style={{ flex: "1 1 520px", minWidth: 0, display: "grid", gap: 10 }}>
-        <div style={{ display: "flex", justifyContent: "space-between", alignItems: "baseline", gap: 8 }}>
-          <div style={{ fontWeight: 600 }}>Preview <span style={{ ...muted, fontWeight: 400 }}>on your latest data</span></div>
-          <span style={{ display: "flex", gap: 10, alignItems: "center" }}>
-            <span style={muted}>{preview.state === "loading" ? "Building…" : preview.state === "ok" && !stale ? `${preview.ms} ms` : ""}</span>
-            <button type="button" disabled={preview.state === "loading"} style={btn("plain", preview.state === "loading")} onClick={() => runPreview()}>
-              {preview.state === "idle" ? "Preview" : "Update preview"}
-            </button>
-            <button type="button" disabled={busy} style={btn("primary", busy)} onClick={() => save(!canOverwrite && !!meta.id)}>
-              {saving ? "Saving…" : meta.id && !canOverwrite ? "Save my copy" : "Save report"}
-            </button>
-            <button type="button" disabled={!!downloading} style={btn("plain", !!downloading)} onClick={() => download("xlsx")}>{downloading === "xlsx" ? "Preparing…" : "Excel"}</button>
-            <button type="button" disabled={!!downloading} style={btn("plain", !!downloading)} onClick={() => download("csv")}>{downloading === "csv" ? "Preparing…" : "CSV"}</button>
-          </span>
+      {(showDetails || confirmReset || saveMsg || !meta.canEdit) && (
+        <div style={{ display: "grid", gap: 8 }}>
+          {showDetails && (
+            <textarea aria-label="Description" placeholder="Description (optional): shown under the title and in exports" style={{ ...input, minHeight: 44, fontFamily: "inherit" }}
+              value={meta.description} maxLength={2000} onChange={(e) => { setMeta({ ...meta, description: e.target.value }); setDirty(true); }} />
+          )}
+          {confirmReset && (
+            <div style={{ ...noteBox, display: "flex", gap: 8, alignItems: "center", flexWrap: "wrap" }}>
+              <span style={{ flex: 1 }}>Clear every step back to the default?</span>
+              <button type="button" style={btn("danger")} onClick={reset}>Yes, reset</button>
+              <button type="button" style={btn()} onClick={() => setConfirmReset(false)}>Cancel</button>
+            </div>
+          )}
+          {saveMsg && (saveMsg.ok ? <div style={{ color: "#067647", fontSize: 13 }}>{saveMsg.text}{meta.id && <> <a href={p(`/my-reports/${meta.id}`)} style={btn("link")}>Open report →</a></>}</div> : (
+            <div style={errorBox}>
+              <div style={{ fontWeight: 600 }}>{saveMsg.text}</div>
+              {saveMsg.errors && <ul style={{ margin: "6px 0 0", paddingLeft: 18 }}>{saveMsg.errors.map((e, i) => <li key={i}>{e}</li>)}</ul>}
+            </div>
+          ))}
+          {!meta.canEdit && <div style={noteBox}>A colleague created this report. You can change it here and save your own copy.</div>}
         </div>
-        {canOverwrite && <div style={{ textAlign: "right", marginTop: -6 }}><button type="button" disabled={busy} style={btn("link", busy)} onClick={() => save(true)}>Save as a new report</button></div>}
-        {saveMsg && (saveMsg.ok ? <div style={{ color: "#067647", fontSize: 13 }}>{saveMsg.text}{meta.id && <> <a href={p(`/my-reports/${meta.id}`)} style={btn("link")}>Open report →</a></>}</div> : (
-          <div style={errorBox}>
-            <div style={{ fontWeight: 600 }}>{saveMsg.text}</div>
-            {saveMsg.errors && <ul style={{ margin: "6px 0 0", paddingLeft: 18 }}>{saveMsg.errors.map((e, i) => <li key={i}>{e}</li>)}</ul>}
+      )}
+
+      <div style={{ display: "flex", gap: 18, alignItems: "flex-start", flexWrap: "wrap" }}>
+        <div style={{ flex: "0 1 440px", minWidth: 320, ...card, padding: 6, display: "grid" }}>
+          {STEPS.map((s, i) => {
+            const on = step === s;
+            return (
+              <section key={s} style={{ borderTop: i ? "1px solid #f2f4f7" : "none" }}>
+                <button type="button" onClick={() => setStep(on ? null : s)} aria-expanded={on}
+                  style={{ width: "100%", display: "flex", gap: 12, alignItems: "center", padding: "10px 10px", border: "none", borderRadius: 10, background: on ? "#f5f8ff" : "none", cursor: "pointer", textAlign: "left", font: "inherit" }}>
+                  <span style={{ width: 32, height: 32, borderRadius: 9, background: on ? "#1f4fd1" : "#f2f4f7", color: on ? "#fff" : "#475467", display: "inline-flex", alignItems: "center", justifyContent: "center", flex: "none" }}><Icon name={STEP_ICON[s]} size={17} /></span>
+                  <span style={{ display: "grid", minWidth: 0, flex: 1 }}>
+                    <span style={{ fontWeight: 600, fontSize: 14, color: "#101828" }}><span style={{ color: "#98a2b3", fontWeight: 500, marginRight: 6 }}>{i + 1}</span>{STEP_TITLE[s]}</span>
+                    <span style={{ ...muted, fontSize: 12, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{summary[s]}</span>
+                  </span>
+                  <span style={{ color: "#98a2b3", transform: on ? "rotate(90deg)" : "none", transition: "transform .15s", display: "inline-flex" }}><Icon name="chevron" size={18} /></span>
+                </button>
+                {on && <div style={{ padding: "6px 12px 14px 54px", display: "grid", gap: 10 }}>{editor(s)}</div>}
+              </section>
+            );
+          })}
+        </div>
+
+        <div style={{ flex: "1 1 560px", minWidth: 0, ...card, padding: 0, display: "grid" }}>
+          <div style={{ display: "flex", alignItems: "center", gap: 10, flexWrap: "wrap", padding: "10px 14px", borderBottom: "1px solid #eaecf0" }}>
+            {tabs ? (
+              <div role="tablist" aria-label="Preview or data" style={{ display: "flex", background: "#f2f4f7", borderRadius: 10, padding: 3 }}>
+                {(["preview", "data"] as const).map((t) => (
+                  <button key={t} type="button" role="tab" aria-selected={tab === t} onClick={() => setTab(t)}
+                    style={{ display: "inline-flex", alignItems: "center", gap: 6, border: "none", borderRadius: 8, padding: "6px 12px", fontSize: 14, fontWeight: 600, cursor: "pointer", background: tab === t ? "#fff" : "transparent", color: tab === t ? "#1f4fd1" : "#475467", boxShadow: tab === t ? "0 1px 2px rgba(16,24,40,.1)" : "none" }}>
+                    <Icon name={t === "preview" ? "eye" : "table"} size={16} />{t === "preview" ? "Preview" : "Data"}
+                  </button>
+                ))}
+              </div>
+            ) : <div style={{ fontWeight: 600 }}>Preview <span style={{ ...muted, fontWeight: 400 }}>on your latest data</span></div>}
+            <span style={{ marginLeft: "auto", display: "flex", gap: 8, alignItems: "center", flexWrap: "wrap" }}>
+              {dr.fields.length > 0 && (
+                <span style={{ display: "inline-flex", alignItems: "center", gap: 6, border: "1px solid #d0d5dd", borderRadius: 10, padding: "0 4px 0 10px", background: "#fff" }}>
+                  <span style={{ color: "#667085", display: "inline-flex" }}><Icon name="calendar" size={16} /></span>
+                  <select aria-label="Date field" value={dr.field} onChange={(e) => setDates(e.target.value, dr.range)} style={{ ...input, border: "none", padding: "6px 2px" }}>
+                    {dr.fields.map((x) => <option key={x.id} value={x.id}>{x.label}</option>)}
+                  </select>
+                  <select aria-label="Date range" value={dr.range} onChange={(e) => setDates(dr.field, e.target.value)} style={{ ...input, border: "none", padding: "6px 2px", fontWeight: 600 }}>
+                    <option value="all">All time</option>
+                    {RANGES.map((r) => <option key={r.id} value={r.id}>{r.label}</option>)}
+                    {dr.range === "custom" && <option value="custom">Custom (see Filters)</option>}
+                  </select>
+                </span>
+              )}
+              <span style={muted}>{preview.state === "loading" ? "Building…" : preview.state === "ok" && !stale ? `${preview.ms} ms` : ""}</span>
+              <button type="button" disabled={preview.state === "loading"} style={bigBtn(preview.state === "idle" ? "primary" : "plain", preview.state === "loading")} onClick={() => runPreview()}>
+                {preview.state === "idle" ? "Preview" : "Update preview"}
+              </button>
+            </span>
           </div>
-        ))}
-        {preview.state === "idle" && (
-          <div style={{ ...card, ...muted, textAlign: "center", padding: 32 }}>Choose what to report on, columns, filters and groupings, then click <b>Preview</b> to see the report.</div>
-        )}
-        {stale && preview.state !== "loading" && (
-          <div style={noteBox}>You&apos;ve made changes since this preview. Click <b>Update preview</b> to see them.</div>
-        )}
-        {preview.state === "error" && (
-          <div style={errorBox}>
-            <div style={{ fontWeight: 600 }}>{preview.message}</div>
-            {preview.errors && <ul style={{ margin: "6px 0 0", paddingLeft: 18 }}>{preview.errors.map((e, i) => <li key={i}>{e}</li>)}</ul>}
+          <div style={{ padding: 14, display: "grid", gap: 12, minWidth: 0 }}>
+            {preview.state === "idle" && (
+              <div style={{ ...muted, textAlign: "center", padding: 40 }}>Choose what to report on, columns, filters and groupings, then click <b>Preview</b> to see the report.</div>
+            )}
+            {stale && preview.state !== "loading" && (
+              <div style={noteBox}>You&apos;ve made changes since this preview. Click <b>Update preview</b> to see them.</div>
+            )}
+            {preview.state === "error" && (
+              <div style={errorBox}>
+                <div style={{ fontWeight: 600 }}>{preview.message}</div>
+                {preview.errors && <ul style={{ margin: "6px 0 0", paddingLeft: 18 }}>{preview.errors.map((e, i) => <li key={i}>{e}</li>)}</ul>}
+              </div>
+            )}
+            {ok && (
+              <div style={{ opacity: stale ? 0.55 : 1, display: "grid", gap: 12, minWidth: 0 }}>
+                {tabs && tab === "data" ? <ResultView result={ok} part="records" /> : <ResultView result={ok} part={tabs ? "summary" : "all"} chart={<Chart result={ok} chart={def.chart} />} />}
+              </div>
+            )}
+            {ok && def.filters.some((f) => f.ask && f.value === undefined) && (
+              <div style={muted}>Filters that ask when running show all records here until a value is chosen.</div>
+            )}
           </div>
-        )}
-        {preview.state === "ok" && <div style={{ opacity: stale ? 0.55 : 1, display: "grid", gap: 12 }}><Chart result={preview.result} chart={def.chart} /><ResultView result={preview.result} /></div>}
-        {preview.state === "ok" && def.filters.some((f) => f.ask && f.value === undefined) && (
-          <div style={muted}>Filters that ask when running show all records here until a value is chosen.</div>
-        )}
+        </div>
       </div>
     </div>
   );
@@ -374,11 +481,23 @@ function DatasetStep({ catalog, value, onChange }: { catalog: Catalog; value: st
 }
 
 function ColumnsStep({ def, fields, label, update }: { def: Def; fields: CatalogField[]; label: (id: string) => string; update: (p: Partial<Def>) => void }) {
+  const [q, setQ] = useState("");
   const used = new Set(def.columns.map((c) => c.ref));
   const formulaFields = def.rowFormulas.map((r) => ({ id: r.id, label: `${r.label} (calculated)`, type: "number" } as CatalogField));
+  const all = [...fields, ...formulaFields];
+  const needle = q.trim().toLowerCase();
+  const shown = needle ? all.filter((f) => f.label.toLowerCase().includes(needle)) : all;
+  const full = def.columns.length >= LIMITS.columns;
+  const toggle = (id: string) => used.has(id)
+    ? update({ columns: def.columns.filter((c) => c.ref !== id) })
+    : !full && update({ columns: [...def.columns, { ref: id }] });
+  const groups: [string, CatalogField[]][] = [
+    ["Fields", shown.filter((f) => !f.id.startsWith("job."))],
+    ["From the job", shown.filter((f) => f.id.startsWith("job."))],
+  ];
   return (
     <>
-      <div style={muted}>The fields listed for each matching record. Click a record number to open it in the CRM.</div>
+      <div style={muted}>The fields listed for each matching record, in this order. Click a record number to open it in the CRM.</div>
       {def.columns.map((c, i) => (
         <Row key={`${c.ref}-${i}`} onRemove={() => update({ columns: without(def.columns, i) })}
           onUp={i > 0 ? () => update({ columns: move(def.columns, i, -1) }) : undefined}
@@ -390,10 +509,30 @@ function ColumnsStep({ def, fields, label, update }: { def: Def; fields: Catalog
           </div>
         </Row>
       ))}
-      {def.columns.length < LIMITS.columns && (
-        <FieldSelect fields={[...fields, ...formulaFields]} value="" placeholder="+ Add a column…" filter={(f) => !used.has(f.id)}
-          onChange={(id) => id && update({ columns: [...def.columns, { ref: id }] })} />
-      )}
+      <div style={{ border: "1px solid #eaecf0", borderRadius: 10, overflow: "hidden" }}>
+        <label style={{ display: "flex", alignItems: "center", gap: 6, padding: "6px 10px", borderBottom: "1px solid #eaecf0", color: "#667085" }}>
+          <Icon name="search" size={16} />
+          <input aria-label="Search fields" placeholder="Search fields…" value={q} onChange={(e) => setQ(e.target.value)}
+            style={{ border: "none", outline: "none", fontSize: 13, flex: 1, minWidth: 0, background: "none" }} />
+          <span style={{ fontSize: 12 }}>{def.columns.length}/{LIMITS.columns}</span>
+        </label>
+        <div style={{ maxHeight: 240, overflow: "auto", padding: "4px 0" }}>
+          {groups.filter(([, xs]) => xs.length).map(([title, xs]) => (
+            <div key={title}>
+              <div style={{ fontSize: 11, fontWeight: 600, color: "#98a2b3", textTransform: "uppercase", letterSpacing: ".04em", padding: "6px 10px 2px" }}>{title}</div>
+              {xs.map((f) => {
+                const on = used.has(f.id);
+                return (
+                  <label key={f.id} style={{ display: "flex", gap: 8, alignItems: "center", padding: "4px 10px", fontSize: 13, cursor: on || !full ? "pointer" : "default", color: on || !full ? "#101828" : "#98a2b3" }}>
+                    <input type="checkbox" checked={on} disabled={!on && full} onChange={() => toggle(f.id)} />{f.label}
+                  </label>
+                );
+              })}
+            </div>
+          ))}
+          {!shown.length && <div style={{ ...muted, padding: "8px 10px" }}>No fields match “{q}”.</div>}
+        </div>
+      </div>
     </>
   );
 }

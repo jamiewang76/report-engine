@@ -32,10 +32,14 @@ function RecordCell({ c, row }: { c: OutColumn; row: Row }) {
   return <td style={td}><a href={url} target="_blank" rel="noopener noreferrer" style={{ color: "#1f4fd1" }}>{show(c.format, row[c.ref]).text}</a></td>;
 }
 
-export default function ResultView({ result: r, rowNoun = { one: "record", many: "records" }, maxHeight = 620 }: {
+export default function ResultView({ result: r, rowNoun = { one: "record", many: "records" }, maxHeight = 620, part = "all", chart }: {
   result: SlimResult;
   rowNoun?: { one: string; many: string };
   maxHeight?: number;
+  /** "summary": tiles + grouped table (records only inside groups); "records": just the matching records; "all": both. */
+  part?: "all" | "summary" | "records";
+  /** Shown between the total tiles and the table (the report's chart). */
+  chart?: React.ReactNode;
 }) {
   const [open, setOpen] = useState<Set<string>>(new Set());
   const [showRecords, setShowRecords] = useState(false);
@@ -123,6 +127,21 @@ export default function ResultView({ result: r, rowNoun = { one: "record", many:
   });
 
   const headTop = r.pivot && !oneHeader ? 29 : 0;
+  const recordsTable = (
+    <div style={{ ...card, padding: 0, overflow: "auto", maxHeight }}>
+      <table style={{ borderCollapse: "collapse", width: "100%" }}>
+        <thead><tr>{r.columns.map((c) => <th key={c.ref} style={{ ...th, ...(isNumeric(c.format) ? num : {}) }}>{c.label}</th>)}</tr></thead>
+        <tbody>
+          {r.preview.map((row, i) => <tr key={i}>{r.columns.map((c) => <RecordCell key={c.ref} c={c} row={row} />)}</tr>)}
+          {!r.preview.length && <tr><td colSpan={r.columns.length} style={{ ...td, ...muted, textAlign: "center", padding: 20 }}>No {rowNoun.many} match these filters.</td></tr>}
+        </tbody>
+      </table>
+      {r.truncated && <div style={{ ...muted, padding: "6px 10px" }}>Showing the first {r.preview.length.toLocaleString("en-US")} of {r.rowCount.toLocaleString("en-US")}. Download to get them all.</div>}
+    </div>
+  );
+  if (part === "records") {
+    return r.columns.length ? recordsTable : <div style={{ ...card, ...muted, textAlign: "center", padding: 24 }}>Add columns in step 2 to list the matching {rowNoun.many}.</div>;
+  }
   const firstHead = r.groupLabels.join(" → ") || r.pivot?.label;
   return (
     <div style={{ display: "grid", gap: 12, minWidth: 0 }}>
@@ -131,6 +150,7 @@ export default function ResultView({ result: r, rowNoun = { one: "record", many:
         {vals.map((v) => <Tile key={v.id} label={v.label} text={show(v.format, r.totals[v.id]).text} />)}
       </div>
 
+      {chart}
       {nothing && <div style={{ ...card, ...muted, textAlign: "center", padding: 24 }}>Add columns to list {rowNoun.many}, or a grouping and values for a summary.</div>}
 
       {grouped && (
@@ -173,25 +193,14 @@ export default function ResultView({ result: r, rowNoun = { one: "record", many:
         </div>
       )}
 
-      {r.columns.length > 0 && !inline && (
+      {r.columns.length > 0 && !inline && (!grouped || part === "all") && (
         <div>
           {grouped && (
             <button type="button" style={linkBtn} onClick={() => setShowRecords((x) => !x)}>
               {showRecords ? "Hide" : "Show"} the {show("number", r.rowCount).text} matching {noun}
             </button>
           )}
-          {(!grouped || showRecords) && (
-            <div style={{ ...card, padding: 0, overflow: "auto", maxHeight, marginTop: grouped ? 8 : 0 }}>
-              <table style={{ borderCollapse: "collapse", width: "100%" }}>
-                <thead><tr>{r.columns.map((c) => <th key={c.ref} style={{ ...th, ...(isNumeric(c.format) ? num : {}) }}>{c.label}</th>)}</tr></thead>
-                <tbody>
-                  {r.preview.map((row, i) => <tr key={i}>{r.columns.map((c) => <RecordCell key={c.ref} c={c} row={row} />)}</tr>)}
-                  {!r.preview.length && <tr><td colSpan={r.columns.length} style={{ ...td, ...muted, textAlign: "center", padding: 20 }}>No {rowNoun.many} match these filters.</td></tr>}
-                </tbody>
-              </table>
-              {r.truncated && <div style={{ ...muted, padding: "6px 10px" }}>Showing the first {r.preview.length.toLocaleString("en-US")} of {r.rowCount.toLocaleString("en-US")}. Download to get them all.</div>}
-            </div>
-          )}
+          {(!grouped || showRecords) && <div style={{ marginTop: grouped ? 8 : 0 }}>{recordsTable}</div>}
         </div>
       )}
     </div>
@@ -202,9 +211,9 @@ const linkBtn: React.CSSProperties = { border: "none", background: "none", paddi
 
 function Tile({ label, text }: { label: string; text: string }) {
   return (
-    <div style={{ ...card, padding: "8px 14px", minWidth: 110 }}>
-      <div style={{ ...muted, fontSize: 12 }}>{label}</div>
-      <div style={{ fontSize: 18, fontWeight: 600, fontVariantNumeric: "tabular-nums" }}>{text}</div>
+    <div style={{ ...card, padding: "12px 18px", minWidth: 150, flex: "0 1 auto", borderRadius: 12 }}>
+      <div style={{ color: "#475467", fontSize: 13, fontWeight: 500 }}>{label}</div>
+      <div style={{ fontSize: 24, fontWeight: 700, color: "#101828", fontVariantNumeric: "tabular-nums", marginTop: 2, letterSpacing: "-.01em" }}>{text}</div>
     </div>
   );
 }

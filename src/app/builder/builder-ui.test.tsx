@@ -4,7 +4,7 @@ import { getCatalog } from "@/lib/builder/service";
 import type { Store } from "@/lib/store/types";
 import type { ReactElement } from "react";
 import { validateTemplate } from "@/lib/builder/template";
-import Builder, { autoTitle, choosePivot, forPreview, sortKind, STEPS, type Def } from "./Builder";
+import Builder, { autoTitle, choosePivot, dateControl, forPreview, sortKind, STEPS, withDateRange, type Def } from "./Builder";
 import ResultView from "./ResultView";
 import type { Catalog } from "./ui";
 import { runTemplate } from "@/lib/builder/engine";
@@ -213,5 +213,51 @@ describe("report title", () => {
     expect(saved).toContain(">Excel</button>");
     expect(saved).toContain(">CSV</button>");
     expect(STEPS).not.toContain("save" as never);
+  });
+});
+
+describe("builder layout (restyle)", () => {
+  it("top bar with back, title, Excel, CSV and Save report; steps with icons; searchable columns", async () => {
+    const cat = await catalog();
+    const html = render(<Builder catalog={cat} initial={null} openStep="columns" />);
+    for (const t of ['aria-label="Back to reports"', 'href="/"', 'value="Job Report"', ">Excel</button>", ">CSV</button>", "Save report</button>",
+      "Search fields", 'type="checkbox"', "Date field", "Date range", ">All time<"]) expect(html).toContain(t);
+    expect(html.match(/aria-expanded="(true|false)"/g)).toHaveLength(STEPS.length);
+  });
+
+  it("the preview's date control reads and writes the report's first date filter", async () => {
+    const cat = await catalog();
+    const inv = cat.datasets.find((d) => d.id === "invoices")!;
+    // no date filter: starts on the usual date for the record type, All time
+    expect(dateControl({ dataset: "invoices", filters: [] }, inv)).toMatchObject({ index: -1, field: "invoice_date", range: "all" });
+    const set = withDateRange({ filters: [{ field: "status", op: "is", value: "Sent" }] }, -1, "invoice_date", "this_year");
+    expect(set.filters[0]).toEqual({ field: "invoice_date", op: "preset", value: { preset: "this_year" } });
+    expect(set.filters).toHaveLength(2);
+    expect(dateControl({ dataset: "invoices", filters: set.filters }, inv)).toMatchObject({ index: 0, field: "invoice_date", range: "this_year" });
+    const n30 = withDateRange(set, 0, "due_date", "last_30");
+    expect(n30.filters[0]).toEqual({ field: "due_date", op: "preset", value: { preset: "last_n_days", n: 30 } });
+    expect(dateControl({ dataset: "invoices", filters: n30.filters }, inv).range).toBe("last_30");
+    expect(withDateRange(n30, 0, "due_date", "all").filters).toEqual([{ field: "status", op: "is", value: "Sent" }]); // All time removes it
+    // a fixed range is custom (left to step 3); an asked date filter isn't the control's
+    expect(dateControl({ dataset: "invoices", filters: [{ field: "invoice_date", op: "between", value: ["2026-01-01", "2026-02-01"] }] }, inv).range).toBe("custom");
+    expect(dateControl({ dataset: "invoices", filters: [{ field: "invoice_date", op: "preset", ask: true }] }, inv).index).toBe(-1);
+    // every range is a valid filter
+    for (const r of ["this_month", "last_month", "last_30", "last_90", "this_quarter", "last_quarter", "year_to_date", "this_year", "last_year"]) {
+      expect(validateTemplate({ ...DEF, ...withDateRange(DEF, 0, "invoice_date", r) }, []).ok).toBe(true);
+    }
+  });
+
+  it("Preview / Data tabs: summary without the records list, records on their own", () => {
+    const fields = catalogFor("invoices", []);
+    const rows = [{ org_id: "A", id: "i1", number: "INV-1", account_name: "Acme", amount: 100, paid_amount: 0, status: "Sent", invoice_date: "2026-01-05T00:00:00+00:00" }];
+    const def = validateTemplate({ ...DEF, filters: [], sort: [], topN: undefined, pivot: undefined, groupBy: [{ field: "status" }] }, []);
+    if (!def.ok) throw new Error(def.errors.join());
+    const r = runTemplate({ def: def.value, fields, orgId: "A", rows, asOf: "2026-03-31" });
+    const summary = render(<ResultView result={r as never} part="summary" />);
+    expect(summary).toContain("Sent");
+    expect(summary).toContain("Total");
+    const records = render(<ResultView result={r as never} part="records" />);
+    expect(records).toContain("INV-1");
+    expect(records).not.toContain("Expand all");
   });
 });

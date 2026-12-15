@@ -105,8 +105,7 @@ export default function RunReport({ template: t, fields, rowNoun }: { template: 
       {!out && !errors && <div style={{ ...card, ...muted, textAlign: "center", padding: 32 }}>Running on your latest data…</div>}
       {out && (
         <div style={{ display: "grid", gap: 12, opacity: busy ? 0.5 : 1 }}>
-          <Chart result={out.result} chart={t.definition.chart} />
-          <ResultView result={out.result} rowNoun={rowNoun} maxHeight={720} />
+          <ResultView result={out.result} rowNoun={rowNoun} maxHeight={720} chart={<Chart result={out.result} chart={t.definition.chart} />} />
           <div style={{ ...muted, fontSize: 12 }}>Ran in {out.ms.toLocaleString("en-US")} ms. The page lists up to 500 records; downloads include every record.</div>
         </div>
       )}
