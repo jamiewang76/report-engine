@@ -1,4 +1,3 @@
 {
-  "framework": "nextjs",
-  "crons": [{ "path": "/api/sync", "schedule": "17 9 * * *" }]
+  "framework": "nextjs"
 }
