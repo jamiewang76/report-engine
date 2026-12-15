@@ -4,6 +4,7 @@ import { aggregate, groupRows, sortRows, type LevelKey } from "../grouping";
 import { invoiceUrl, jobUrl } from "../crmLinks";
 import type { BuildInput, ColumnDef, FilterOption, ReportBody, Row } from "../types";
 import { COLUMNS, definition } from "./definition";
+import { BUCKETS, arFigures, priorityFor, termsFor, type Bucket } from "./rules";
 
 /** One invoice as cached (invoices joined to its job's owner). Shape returned by data.ts. */
 export type ArInvoice = {
@@ -29,36 +30,9 @@ export type ArInvoice = {
 export type ArData = { orgId: string; invoices: ArInvoice[] };
 export type ArConfig = { priorityThreshold?: number | null; includeDeposits?: boolean };
 
-export const BUCKETS = ["Current", "1–30", "31–60", "61–90", "90+"] as const;
-export type Bucket = (typeof BUCKETS)[number];
+export { BUCKETS, bucketFor, priorityFor, termsFor } from "./rules";
+export type { Bucket } from "./rules";
 const BUCKET_KEY: Record<Bucket, string> = { Current: "current", "1–30": "d1_30", "31–60": "d31_60", "61–90": "d61_90", "90+": "d90p" };
-
-export function bucketFor(daysPastDue: number): Bucket {
-  if (daysPastDue <= 0) return "Current";
-  if (daysPastDue <= 30) return "1–30";
-  if (daysPastDue <= 60) return "31–60";
-  if (daysPastDue <= 90) return "61–90";
-  return "90+";
-}
-
-/** High: 60+ days past due OR open balance ≥ threshold. Medium: 1–59 days. Low: current. */
-export function priorityFor(daysPastDue: number, openBalance: number, threshold: number | null | undefined): "High" | "Medium" | "Low" {
-  if (daysPastDue >= 60 || (threshold != null && openBalance >= threshold)) return "High";
-  if (daysPastDue >= 1) return "Medium";
-  return "Low";
-}
-
-/**
- * The CRM API has no payment-term field on invoices, so Terms is derived from the dates when not cached:
- * due date − invoice date = 0 → "Due on receipt", N days → "Net N".
- */
-export function termsFor(term: string | null | undefined, invoiceDate: string | null, dueDate: string | null): string | null {
-  if (term) return term;
-  if (!invoiceDate || !dueDate) return null;
-  const days = daysBetween(invoiceDate, dueDate);
-  if (days < 0) return null;
-  return days === 0 ? "Due on receipt" : `Net ${days}`;
-}
 
 const NO_CUSTOMER = "(No customer)";
 const NO_JOB = "(No job)";
@@ -68,20 +42,9 @@ const jobKey = (i: ArInvoice) => i.deal_id ?? `label:${jobLabel(i)}`;
 /** Record row per open invoice (null if it has no balance due or is an excluded deposit). */
 export function invoiceRow(i: ArInvoice, asOf: string, cfg: ArConfig): Row | null {
   if (cfg.includeDeposits === false && i.is_deposit) return null;
-  const amount = roundMoney(i.amount);
-  const paid = roundMoney(i.paid_amount);
-  const credits = roundMoney(i.credit_applied);
-  const totalOpen = subMoney(amount, paid, credits);
-  if (totalOpen <= 0) return null; // fully paid, credited, or a negative (credit) invoice: not receivable
-
-  // Retainage is collected last: payments apply to the non-retainage portion first.
-  const retainageHeld = roundMoney(Math.min(Math.max(roundMoney(i.retainage_amount), 0), totalOpen));
-  const openBalance = subMoney(totalOpen, retainageHeld);
-  const dueDate = isoDate(i.due_date);
-  const invoiceDate = isoDate(i.invoice_date);
-  const agingFrom = dueDate ?? invoiceDate ?? asOf;
-  const daysPastDue = daysBetween(agingFrom, asOf);
-  const bucket = bucketFor(daysPastDue);
+  const fig = arFigures(i, asOf);
+  if (!fig) return null; // fully paid, credited, or a negative (credit) invoice: not receivable
+  const { amount, paid, credits, retainageHeld, openBalance, dueDate, invoiceDate, daysPastDue, bucket } = fig;
 
   const row: Row = {
     id: i.id,

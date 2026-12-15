@@ -7,8 +7,7 @@ import Chart from "./Chart";
 import { Icon, type IconName } from "../components/icons";
 import {
   AGG_LABEL, BUCKET_LABEL, btn, card, errorBox, FORMAT_LABEL, input, muted, noteBox, PRESET_LABEL,
-  type Catalog, type CatalogDataset, type CatalogField,
-} from "./ui";
+  type Catalog, type CatalogDataset, type CatalogField, moveItem } from "./ui";
 
 /**
  * The Report Builder (B4): Dataset → Columns → Filters → Rows → Split into columns by → Values → Calculated → Sort →
@@ -296,6 +295,15 @@ export default function Builder({ catalog, initial, openStep, ms = false }: { ca
     update(patch);
     if (preview.state !== "idle") void runPreview({ ...def, ...patch }); // a date change re-runs at once
   }
+  /** A column heading dragged onto another in the preview: reorder and refresh the preview at once. */
+  function moveColumn(fromRef: string, toRef: string) {
+    const from = def.columns.findIndex((c) => c.ref === fromRef);
+    const to = def.columns.findIndex((c) => c.ref === toRef);
+    if (from < 0 || to < 0) return;
+    const patch = { columns: moveItem(def.columns, from, to) };
+    update(patch);
+    void runPreview({ ...def, ...patch });
+  }
 
   return (
     <div style={{ display: "grid", gap: 14 }}>
@@ -374,7 +382,7 @@ export default function Builder({ catalog, initial, openStep, ms = false }: { ca
           })}
         </div>
 
-        <div style={{ flex: "1 1 560px", minWidth: 0, ...card, padding: 0, display: "grid" }}>
+        <div style={{ flex: "1 1 560px", minWidth: 0, ...card, padding: 0, display: "grid", gridTemplateColumns: "minmax(0, 1fr)", alignContent: "start" }}>
           <div style={{ display: "flex", alignItems: "center", gap: 10, flexWrap: "wrap", padding: "10px 14px", borderBottom: "1px solid #eaecf0" }}>
             {tabs ? (
               <div role="tablist" aria-label="Preview or data" style={{ display: "flex", background: "#f2f4f7", borderRadius: 10, padding: 3 }}>
@@ -406,7 +414,7 @@ export default function Builder({ catalog, initial, openStep, ms = false }: { ca
               </button>
             </span>
           </div>
-          <div style={{ padding: 14, display: "grid", gap: 12, minWidth: 0 }}>
+          <div style={{ padding: 14, display: "grid", gridTemplateColumns: "minmax(0, 1fr)", gap: 12, minWidth: 0 }}>
             {preview.state === "idle" && (
               <div style={{ ...muted, textAlign: "center", padding: 40 }}>Choose what to report on, columns, filters and groupings, then click <b>Preview</b> to see the report.</div>
             )}
@@ -420,8 +428,8 @@ export default function Builder({ catalog, initial, openStep, ms = false }: { ca
               </div>
             )}
             {ok && (
-              <div style={{ opacity: stale ? 0.55 : 1, display: "grid", gap: 12, minWidth: 0 }}>
-                {tabs && tab === "data" ? <ResultView result={ok} part="records" /> : <ResultView result={ok} part={tabs ? "summary" : "all"} chart={<Chart result={ok} chart={def.chart} />} />}
+              <div style={{ opacity: stale ? 0.55 : 1, display: "grid", gridTemplateColumns: "minmax(0, 1fr)", gap: 12, minWidth: 0 }}>
+                {tabs && tab === "data" ? <ResultView result={ok} part="records" onMoveColumn={moveColumn} /> : <ResultView result={ok} part={tabs ? "summary" : "all"} chart={<Chart result={ok} chart={def.chart} />} onMoveColumn={moveColumn} />}
               </div>
             )}
             {ok && def.filters.some((f) => f.ask && f.value === undefined) && (
@@ -453,10 +461,24 @@ function FieldSelect({ fields, value, onChange, filter, placeholder = "Choose a 
   );
 }
 
-function Row({ children, onRemove, onUp, onDown }: { children: React.ReactNode; onRemove?: () => void; onUp?: () => void; onDown?: () => void }) {
+type DragProps = { onDragStart: () => void; onDragOver: () => void; onDrop: () => void; onDragEnd: () => void; dragging: boolean; over: boolean };
+
+function Row({ children, onRemove, onUp, onDown, drag }: { children: React.ReactNode; onRemove?: () => void; onUp?: () => void; onDown?: () => void; drag?: DragProps }) {
   const icon: React.CSSProperties = { border: "1px solid #e4e7ec", background: "#fff", borderRadius: 6, cursor: "pointer", fontSize: 12, padding: "2px 6px", color: "#475467" };
   return (
-    <div style={{ display: "flex", gap: 6, alignItems: "flex-start", border: "1px solid #f2f4f7", borderRadius: 8, padding: 8, background: "#fcfcfd" }}>
+    <div
+      {...(drag ? {
+        onDragOver: (e: React.DragEvent) => { e.preventDefault(); drag.onDragOver(); },
+        onDrop: (e: React.DragEvent) => { e.preventDefault(); drag.onDrop(); },
+      } : {})}
+      style={{ display: "flex", gap: 6, alignItems: "flex-start", border: "1px solid #f2f4f7", borderRadius: 8, padding: 8, background: "#fcfcfd",
+        ...(drag?.dragging ? { opacity: 0.5 } : {}), ...(drag?.over && !drag.dragging ? { boxShadow: "inset 0 2px 0 #1f4fd1" } : {}) }}>
+      {drag && (
+        <span draggable title="Drag to reorder" aria-hidden
+          onDragStart={(e) => { e.dataTransfer.effectAllowed = "move"; e.dataTransfer.setData("text/plain", "column"); drag.onDragStart(); }}
+          onDragEnd={drag.onDragEnd}
+          style={{ cursor: "grab", color: "#98a2b3", fontSize: 14, lineHeight: "28px", padding: "0 2px", userSelect: "none", flex: "none" }}>⠿</span>
+      )}
       <div style={{ flex: 1, display: "grid", gap: 6, minWidth: 0 }}>{children}</div>
       <div style={{ display: "flex", gap: 4, flex: "none" }}>
         {onUp && <button type="button" style={icon} onClick={onUp} title="Move up" aria-label="Move up">↑</button>}
@@ -493,6 +515,8 @@ function DatasetStep({ catalog, value, onChange }: { catalog: Catalog; value: st
 
 function ColumnsStep({ def, fields, label, update }: { def: Def; fields: CatalogField[]; label: (id: string) => string; update: (p: Partial<Def>) => void }) {
   const [q, setQ] = useState("");
+  const [dragFrom, setDragFrom] = useState<number | null>(null);
+  const [dragOver, setDragOver] = useState<number | null>(null);
   const used = new Set(def.columns.map((c) => c.ref));
   const formulaFields = def.rowFormulas.map((r) => ({ id: r.id, label: `${r.label} (calculated)`, type: "number" } as CatalogField));
   const all = [...fields.filter((f) => !f.hidden || used.has(f.id)), ...formulaFields];
@@ -512,7 +536,13 @@ function ColumnsStep({ def, fields, label, update }: { def: Def; fields: Catalog
       {def.columns.map((c, i) => (
         <Row key={`${c.ref}-${i}`} onRemove={() => update({ columns: without(def.columns, i) })}
           onUp={i > 0 ? () => update({ columns: move(def.columns, i, -1) }) : undefined}
-          onDown={i < def.columns.length - 1 ? () => update({ columns: move(def.columns, i, 1) }) : undefined}>
+          onDown={i < def.columns.length - 1 ? () => update({ columns: move(def.columns, i, 1) }) : undefined}
+          drag={{
+            onDragStart: () => setDragFrom(i), onDragOver: () => setDragOver(i),
+            onDrop: () => { if (dragFrom != null) update({ columns: moveItem(def.columns, dragFrom, i) }); setDragFrom(null); setDragOver(null); },
+            onDragEnd: () => { setDragFrom(null); setDragOver(null); },
+            dragging: dragFrom === i, over: dragFrom != null && dragOver === i,
+          }}>
           <div style={{ display: "flex", gap: 6, alignItems: "center" }}>
             <span style={{ fontSize: 13, flex: 1 }}>{label(c.ref)}</span>
             <input aria-label="Column heading" placeholder="Heading (optional)" value={c.label ?? ""} maxLength={80} style={{ ...input, width: 150 }}

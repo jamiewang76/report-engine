@@ -40,3 +40,12 @@ export function show(format: string, v: unknown): { text: string; negative: bool
 }
 export const isNumeric = (format: string) => format === "money" || format === "number" || format === "percent";
 
+
+/** Move the item at `from` to position `to` (drag and drop of columns). Out-of-range or same index: unchanged copy. */
+export function moveItem<T>(xs: readonly T[], from: number, to: number): T[] {
+  const a = [...xs];
+  if (from === to || from < 0 || to < 0 || from >= a.length || to >= a.length) return a;
+  const [x] = a.splice(from, 1);
+  a.splice(to, 0, x);
+  return a;
+}

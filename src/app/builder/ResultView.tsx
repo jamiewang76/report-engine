@@ -21,18 +21,22 @@ const num: React.CSSProperties = { textAlign: "right", fontVariantNumeric: "tabu
 const stick = (bg = "#fff"): React.CSSProperties => ({ position: "sticky", left: 0, background: bg, zIndex: 1, boxShadow: "inset -1px 0 0 #eaecf0" });
 const SEP = "\u0001";
 
+/** Long text wraps at this width instead of stretching its column; everything else fits its data. */
+const wrap: React.CSSProperties = { display: "inline-block", maxWidth: 320, whiteSpace: "normal", verticalAlign: "top" };
+
 function Val({ format, v, bold }: { format: string; v: unknown; bold?: boolean }) {
   const s = show(format, v);
-  return <td style={{ ...td, ...(isNumeric(format) ? num : {}), color: s.negative ? "#b42318" : undefined, fontWeight: bold ? 600 : undefined }}>{s.text}</td>;
+  const numeric = isNumeric(format);
+  return <td style={{ ...td, ...(numeric ? num : {}), color: s.negative ? "#b42318" : undefined, fontWeight: bold ? 600 : undefined }}>{numeric ? s.text : <span style={wrap}>{s.text}</span>}</td>;
 }
 
 function RecordCell({ c, row }: { c: OutColumn; row: Row }) {
   const url = recordUrl(c.link, row[`${c.ref}__id`], c.ref.startsWith("job.") ? null : row.__job);
   if (!url) return <Val format={c.format} v={row[c.ref]} />;
-  return <td style={td}><a href={url} target="_blank" rel="noopener noreferrer" style={{ color: "#1f4fd1" }}>{show(c.format, row[c.ref]).text}</a></td>;
+  return <td style={td}><a href={url} target="_blank" rel="noopener noreferrer" style={{ ...wrap, color: "#1f4fd1" }}>{show(c.format, row[c.ref]).text}</a></td>;
 }
 
-export default function ResultView({ result: r, rowNoun = { one: "record", many: "records" }, maxHeight = 620, part = "all", chart }: {
+export default function ResultView({ result: r, rowNoun = { one: "record", many: "records" }, maxHeight = 620, part = "all", chart, onMoveColumn }: {
   result: SlimResult;
   rowNoun?: { one: string; many: string };
   maxHeight?: number;
@@ -40,7 +44,22 @@ export default function ResultView({ result: r, rowNoun = { one: "record", many:
   part?: "all" | "summary" | "records";
   /** Shown between the total tiles and the table (the report's chart). */
   chart?: React.ReactNode;
+  /** Builder only: column headings can be dragged to reorder the report's columns (by column ref). */
+  onMoveColumn?: (fromRef: string, toRef: string) => void;
 }) {
+  const [dragRef, setDragRef] = useState<string | null>(null);
+  const [overRef, setOverRef] = useState<string | null>(null);
+  /** Props for a record column's heading: draggable when the builder allows reordering. */
+  const dragHead = (ref: string): React.ThHTMLAttributes<HTMLTableCellElement> & { style?: React.CSSProperties } => !onMoveColumn ? {} : {
+    draggable: true,
+    title: "Drag to move this column",
+    onDragStart: (e) => { setDragRef(ref); e.dataTransfer.effectAllowed = "move"; e.dataTransfer.setData("text/plain", ref); },
+    onDragOver: (e) => { if (dragRef) { e.preventDefault(); setOverRef(ref); } },
+    onDragLeave: () => setOverRef((x) => (x === ref ? null : x)),
+    onDrop: (e) => { e.preventDefault(); if (dragRef && dragRef !== ref) onMoveColumn(dragRef, ref); setDragRef(null); setOverRef(null); },
+    onDragEnd: () => { setDragRef(null); setOverRef(null); },
+    style: { cursor: "grab", opacity: dragRef === ref ? 0.5 : 1, boxShadow: overRef === ref && dragRef !== ref ? "inset 2px 0 0 #1f4fd1" : undefined },
+  };
   const [open, setOpen] = useState<Set<string>>(new Set());
   const [showRecords, setShowRecords] = useState(false);
   // Records by the groups they're in (lowest level), for listing them inside the grouped table.
@@ -131,8 +150,8 @@ export default function ResultView({ result: r, rowNoun = { one: "record", many:
   const headTop = r.pivot && !oneHeader ? 29 : 0;
   const recordsTable = (
     <div style={{ ...card, padding: 0, overflow: "auto", maxHeight }}>
-      <table style={{ borderCollapse: "collapse", width: "100%" }}>
-        <thead><tr>{r.columns.map((c) => <th key={c.ref} style={{ ...th, ...(isNumeric(c.format) ? num : {}) }}>{c.label}</th>)}</tr></thead>
+      <table style={{ borderCollapse: "collapse" }}>
+        <thead><tr>{r.columns.map((c) => { const d = dragHead(c.ref); return <th key={c.ref} {...d} style={{ ...th, ...(isNumeric(c.format) ? num : {}), ...d.style }}>{c.label}</th>; })}</tr></thead>
         <tbody>
           {r.preview.map((row, i) => <tr key={i}>{r.columns.map((c) => <RecordCell key={c.ref} c={c} row={row} />)}</tr>)}
           {!r.preview.length && <tr><td colSpan={r.columns.length} style={{ ...td, ...muted, textAlign: "center", padding: 20 }}>No {rowNoun.many} match these filters.</td></tr>}
@@ -146,7 +165,7 @@ export default function ResultView({ result: r, rowNoun = { one: "record", many:
   }
   const firstHead = r.groupLabels.join(" → ") || r.pivot?.label;
   return (
-    <div style={{ display: "grid", gap: 12, minWidth: 0 }}>
+    <div style={{ display: "grid", gridTemplateColumns: "minmax(0, 1fr)", gap: 12, minWidth: 0 }}>
       <div style={{ display: "flex", gap: 10, flexWrap: "wrap" }}>
         {!hasRecordCount && <Tile label={`Matching ${rowNoun.many}`} text={show("number", r.rowCount).text} />}
         {vals.map((v) => <Tile key={v.id} label={v.label} text={show(v.format, r.totals[v.id]).text} />)}
@@ -164,12 +183,12 @@ export default function ResultView({ result: r, rowNoun = { one: "record", many:
               {inline && <span>Open a group to see its {rowNoun.many}.</span>}
             </div>
           )}
-          <table style={{ borderCollapse: "collapse", width: "100%" }}>
+          <table style={{ borderCollapse: "collapse" }}>
             <thead>
               {r.pivot && (
                 <tr>
                   <th style={{ ...th, ...stick("#f9fafb"), zIndex: 2 }}>{oneHeader ? firstHead : null}</th>
-                  {oneHeader ? cols.map((c) => <th key={c.ref} style={{ ...th, ...(isNumeric(c.format) ? num : {}) }}>{c.label}</th>) : cols.length > 0 && <th colSpan={cols.length} style={th} />}
+                  {oneHeader ? cols.map((c) => { const d = dragHead(c.ref); return <th key={c.ref} {...d} style={{ ...th, ...(isNumeric(c.format) ? num : {}), ...d.style }}>{c.label}</th>; }) : cols.length > 0 && <th colSpan={cols.length} style={th} />}
                   {pivotCols.map((c) => <th key={c.key} colSpan={Math.max(vals.length, 1)} style={{ ...th, ...num, borderLeft: "1px solid #e4e7ec" }}>{c.label}</th>)}
                   <th colSpan={Math.max(vals.length, 1)} style={{ ...th, ...num, borderLeft: "1px solid #e4e7ec" }}>Total</th>
                 </tr>
@@ -177,7 +196,7 @@ export default function ResultView({ result: r, rowNoun = { one: "record", many:
               {!oneHeader && (
                 <tr>
                   <th style={{ ...th, ...stick("#f9fafb"), zIndex: 2, top: headTop }}>{firstHead}</th>
-                  {cols.map((c) => <th key={c.ref} style={{ ...th, ...(isNumeric(c.format) ? num : {}), top: headTop }}>{c.label}</th>)}
+                  {cols.map((c) => { const d = dragHead(c.ref); return <th key={c.ref} {...d} style={{ ...th, ...(isNumeric(c.format) ? num : {}), top: headTop, ...d.style }}>{c.label}</th>; })}
                   {countCol && <th style={{ ...th, ...num, top: headTop }}>Count</th>}
                   {[...pivotCols.map((c) => c.key), "__total"].filter((k) => r.pivot || k === "__total").flatMap((k) =>
                     vals.map((v: OutValue) => <th key={`${k}:${v.id}`} style={{ ...th, ...num, top: headTop }}>{v.label}</th>))}
@@ -196,7 +215,7 @@ export default function ResultView({ result: r, rowNoun = { one: "record", many:
       )}
 
       {r.columns.length > 0 && !inline && (!grouped || part === "all") && (
-        <div>
+        <div style={{ minWidth: 0 }}>
           {grouped && (
             <button type="button" style={linkBtn} onClick={() => setShowRecords((x) => !x)}>
               {showRecords ? "Hide" : "Show"} the {show("number", r.rowCount).text} matching {noun}

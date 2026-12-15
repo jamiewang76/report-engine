@@ -6,7 +6,7 @@ import type { ReactElement } from "react";
 import { validateTemplate } from "@/lib/builder/template";
 import Builder, { autoTitle, choosePivot, dateControl, forPreview, sortKind, STEPS, withDateRange, type Def } from "./Builder";
 import ResultView from "./ResultView";
-import type { Catalog } from "./ui";
+import { moveItem, type Catalog } from "./ui";
 import { runTemplate } from "@/lib/builder/engine";
 import { catalogFor } from "@/lib/builder/catalog";
 
@@ -87,6 +87,12 @@ describe("builder UI", () => {
     const list = render(<ResultView result={flat as never} />);
     expect(list).toContain('href="https://crm.measuresquare.com/crm/sales/invoices/i1"');
     expect(list).toContain('rel="noopener noreferrer"');
+    // columns fit their data (no stretched 100% table); headings drag only when the builder allows it
+    expect(list).not.toContain("width:100%");
+    expect(list).not.toContain('draggable="true"');
+    const drag = render(<ResultView result={flat as never} onMoveColumn={() => {}} />);
+    expect((drag.match(/<th[^>]*draggable="true"/g) ?? []).length).toBe(flat.status === "ok" ? flat.columns.length : -1);
+    expect(drag).toContain("Drag to move this column");
   });
 
   it("errors from the engine show as a message, not a table", () => {
@@ -259,5 +265,17 @@ describe("builder layout (restyle)", () => {
     const records = render(<ResultView result={r as never} part="records" />);
     expect(records).toContain("INV-1");
     expect(records).not.toContain("Expand all");
+  });
+});
+
+describe("moveItem (drag and drop of columns)", () => {
+  it("moves an item to the dropped position, keeping the rest in order", () => {
+    expect(moveItem(["a", "b", "c", "d"], 0, 2)).toEqual(["b", "c", "a", "d"]);
+    expect(moveItem(["a", "b", "c", "d"], 3, 0)).toEqual(["d", "a", "b", "c"]);
+    const xs = ["a", "b"];
+    expect(moveItem(xs, 1, 1)).toEqual(xs);
+    expect(moveItem(xs, 0, 5)).toEqual(xs);
+    expect(moveItem(xs, 0, 1)).not.toBe(xs);
+    expect(xs).toEqual(["a", "b"]);
   });
 });
