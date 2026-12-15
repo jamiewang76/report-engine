@@ -8,7 +8,8 @@ import { store } from "@/lib/store";
 import { listStarters, listTemplates } from "@/lib/builder/service";
 import AppHeader from "./components/AppHeader";
 import RefreshPanel from "./components/RefreshPanel";
-import ReportLibrary, { fromTemplate, kindOf, type HomeTemplate, type LibraryItem } from "./components/ReportLibrary";
+import ReportLibrary from "./components/ReportLibrary";
+import { fromTemplate, kindOf, type HomeTemplate, type LibraryItem } from "./components/library";
 import { Icon } from "./components/icons";
 
 export const dynamic = "force-dynamic";

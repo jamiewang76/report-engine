@@ -154,7 +154,8 @@ describe("builder UI", () => {
 
 describe("B5 pages", () => {
   it("reports library: ready-made and custom cards; the ⋯ menu offers each report only what the user may do", async () => {
-    const { default: ReportLibrary, fromTemplate, menuItems } = await import("../components/ReportLibrary");
+    const { default: ReportLibrary } = await import("../components/ReportLibrary");
+    const { fromTemplate, menuItems } = await import("../components/library");
     const base = { description: "", visibility: "org" as const, dataset: "work_orders", createdAt: "2026-12-10T00:00:00Z", updatedAt: "2026-12-14T00:00:00Z", lastRunAt: null };
     const mine = fromTemplate({ ...base, id: "t1", name: "Issued WO by month", createdBy: "Ann Lee", mine: true, canEdit: true });
     const theirs = fromTemplate({ ...base, id: "t2", name: "Theirs", dataset: "invoices", visibility: "org", createdBy: "Bob Stone", mine: false, canEdit: false });

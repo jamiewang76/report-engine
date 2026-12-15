@@ -4,7 +4,7 @@ import { DATE_PRESETS, filtersToQuery, fiscalYearLabel, hasActiveFilters, type F
 import { sortRows } from "@/lib/reports/grouping";
 import { detailsOf, type ColumnDef, type DetailResult, type FilterOption, type GroupingOption, type MatrixResult, type ReportDefinition, type ReportResult, type ResolvedFilters, type TableResult } from "@/lib/reports/types";
 import { CellContent, tdStyle } from "./Cell";
-import { scrollBox, stickyFoot, thBase } from "./columnLayout";
+import { scrollBox, stickyFoot, thBase } from "./columnStyles";
 import DetailTable from "./DetailTable";
 import GroupedTable from "./GroupedTable";
 import MultiSelect from "./MultiSelect";
