@@ -208,7 +208,7 @@ describe("Financial Summary: periods, fiscal year and filters", () => {
   });
 
   it("version, filters and config are recorded in meta params for the event log", () => {
-    expect(run({ year: "2026", owner: "Sam Lee" }).meta).toMatchObject({ version: "2", params: { year: 2026, period: "month", owner: ["Sam Lee"], fiscalYearStartMonth: 1, depositHandling: "count_when_invoiced", showCommittedCost: true } });
+    expect(run({ year: "2026", owner: "Sam Lee" }).meta).toMatchObject({ version: "3", params: { year: 2026, period: "month", owner: ["Sam Lee"], fiscalYearStartMonth: 1, depositHandling: "count_when_invoiced", showCommittedCost: true } });
   });
 
   it("definition: live with a preview banner, overrides recorded with reasons", () => {
@@ -220,10 +220,10 @@ describe("Financial Summary: periods, fiscal year and filters", () => {
 });
 
 describe("status mapping (2026-12-15)", () => {
-  it("counts the statuses found unrecognized in the activity log; invoice \"Deposit\" stays unrecognized", () => {
+  it("counts the statuses found unrecognized in the activity log; invoice \"Deposit\" is counted", () => {
     expect(["Billed", "Partial Paid"].map((s) => classifyStatus("invoice", s))).toEqual(["counted", "counted"]);
     expect(["Paid", "Viewed", "Partially Paid"].map((s) => classifyStatus("po", s))).toEqual(["counted", "counted", "counted"]);
     expect(["Sent", "Viewed"].map((s) => classifyStatus("wo", s))).toEqual(["counted", "counted"]);
-    expect(classifyStatus("invoice", "Deposit")).toBe("unknown");
+    expect(classifyStatus("invoice", "Deposit")).toBe("counted");
   });
 });
