@@ -11,7 +11,11 @@
 export const norm = (s: string | null | undefined) => (s ?? "").toLowerCase().replace(/[^a-z]/g, "");
 
 /** Invoices counted as invoiced: approved and later (matches the CRM WIP report: an invoice must be approved). */
-export const INVOICE_COUNTED = ["Approved", "Sent", "Viewed", "Billed", "Partial Paid", "Partially Paid", "Paid", "Overdue"];
+/**
+ * "Deposit" is a CRM invoice status (Jamie, 2026-12-15): counted like any approved invoice. It does NOT make the invoice a
+ * deposit invoice: deposit handling uses only the CRM's isDeposit flag (is_deposit).
+ */
+export const INVOICE_COUNTED = ["Approved", "Sent", "Viewed", "Billed", "Deposit", "Partial Paid", "Partially Paid", "Paid", "Overdue"];
 export const INVOICE_EXCLUDED = ["Draft", "Pending Approval", "Awaiting Approval", "Void", "Voided", "Declined", "Rejected", "Deleted", "Cancelled", "Canceled"];
 
 /** POs counted as committed: approved/issued and later. */

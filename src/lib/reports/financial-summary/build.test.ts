@@ -208,7 +208,7 @@ describe("Financial Summary: periods, fiscal year and filters", () => {
   });
 
   it("version, filters and config are recorded in meta params for the event log", () => {
-    expect(run({ year: "2026", owner: "Sam Lee" }).meta).toMatchObject({ version: "2", params: { year: 2026, period: "month", owner: ["Sam Lee"], fiscalYearStartMonth: 1, depositHandling: "count_when_invoiced", showCommittedCost: true } });
+    expect(run({ year: "2026", owner: "Sam Lee" }).meta).toMatchObject({ version: "3", params: { year: 2026, period: "month", owner: ["Sam Lee"], fiscalYearStartMonth: 1, depositHandling: "count_when_invoiced", showCommittedCost: true } });
   });
 
   it("definition: live with a preview banner, overrides recorded with reasons", () => {
@@ -216,5 +216,18 @@ describe("Financial Summary: periods, fiscal year and filters", () => {
     expect(definition.limitations.map((l) => l.id)).toEqual(["preview", "payments-cogs"]);
     expect(definition.overrides.every((o) => o.reason.length > 10)).toBe(true);
     expect(definition.overrides.map((o) => o.section)).toEqual(["§1 Main view", "§1 Detail view", "§4 Filters", "§5 Sorting", "§6 Excel sheets"]);
+  });
+});
+
+describe("invoice status \"Deposit\" (Jamie 2026-12-15)", () => {
+  it("is counted as a regular invoice; only the CRM deposit flag makes an invoice a deposit invoice", () => {
+    const depositStatus = { ...DATA.invoices[0], id: "i2099", number: "INV-2099", status: "Deposit", invoice_date: "2026-03-05", is_deposit: false };
+    const data: FsData = { ...DATA, invoices: [...DATA.invoices, depositStatus] };
+    for (const depositHandling of ["count_when_invoiced", "exclude_deposit_invoices"] as const) {
+      const rows = detail(run({ year: "2026" }, { depositHandling }, data), "invoices").rows;
+      expect(rows.find((x) => x.invoiceNumber === "INV-2099"), depositHandling).toMatchObject({ status: "Deposit", deposit: "N" });
+    }
+    // The flagged deposit invoice (status "Sent") is still the one excluded by "exclude deposit invoices".
+    expect(numbers(detail(run({ year: "2026" }, { depositHandling: "exclude_deposit_invoices" }, data), "invoices").rows)).not.toContain("INV-2002");
   });
 });

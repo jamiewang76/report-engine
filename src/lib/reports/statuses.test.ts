@@ -11,14 +11,14 @@ describe("shared status rules (A7)", () => {
     expect(["Sent", "Viewed"].map((s) => classifyStatus("wo", s))).toEqual(["counted", "counted"]);
   });
 
-  it("every status cached for the test org is now classified, except invoice \"Deposit\" (open question)", () => {
+  it("every status cached for the test org is now classified (invoice \"Deposit\" counted, per Jamie)", () => {
     const seen = {
-      invoice: ["Draft", "Paid", "Approved", "Partial Paid", "Sent", "Viewed", "Billed"],
+      invoice: ["Draft", "Paid", "Approved", "Partial Paid", "Sent", "Viewed", "Billed", "Deposit"],
       po: ["Draft", "Approved", "Sent", "Viewed", "Paid", "Partially Paid"],
       wo: ["Draft", "Approved", "Sent", "Completed", "Viewed", "Declined"],
     } as const;
     for (const [kind, list] of Object.entries(seen)) for (const s of list) expect(classifyStatus(kind as "invoice", s), `${kind} ${s}`).not.toBe("unknown");
-    expect(classifyStatus("invoice", "Deposit")).toBe("unknown");
+    expect(classifyStatus("invoice", "Deposit")).toBe("counted");
   });
 
   it("drafts, declined and cancelled stay excluded; empty counts as excluded, not unknown", () => {
@@ -28,11 +28,11 @@ describe("shared status rules (A7)", () => {
 
   it("StatusTally counts unknown statuses per kind and describes them; nothing unknown → null", () => {
     const t = new StatusTally();
-    expect([t.counts("invoice", "Paid"), t.counts("invoice", "Deposit"), t.counts("invoice", "Deposit"), t.counts("wo", "Mystery"), t.counts("po", "Draft")])
+    expect([t.counts("invoice", "Paid"), t.counts("invoice", "Mystery"), t.counts("invoice", "Mystery"), t.counts("wo", "Mystery"), t.counts("po", "Draft")])
       .toEqual([true, false, false, false, false]);
     expect(t.any).toBe(true);
-    expect(t.toJSON()).toEqual({ invoice: { Deposit: 2 }, wo: { Mystery: 1 } });
-    expect(t.describe()).toBe('Invoices: "Deposit" (2); Work orders: "Mystery" (1)');
+    expect(t.toJSON()).toEqual({ invoice: { Mystery: 2 }, wo: { Mystery: 1 } });
+    expect(t.describe()).toBe('Invoices: "Mystery" (2); Work orders: "Mystery" (1)');
     const none = new StatusTally();
     none.counts("po", "Approved");
     expect([none.any, none.toJSON(), none.describe()]).toEqual([false, null, ""]);
