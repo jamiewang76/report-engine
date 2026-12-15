@@ -1,3 +1,7 @@
 {
-  "framework": "nextjs"
+  "framework": "nextjs",
+  "redirects": [
+    { "source": "/", "destination": "https://prototype.measuresquare.com/report-engine", "permanent": false },
+    { "source": "/:path*", "destination": "https://prototype.measuresquare.com/report-engine/:path*", "permanent": false }
+  ]
 }
