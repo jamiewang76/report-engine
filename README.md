@@ -42,8 +42,7 @@ Answers: which token claim carries the org id (update `identityFromTokens()` in 
 
 | Report | Pilot | Status | Data |
 |---|---|---|---|
-| A/R Aging | Design Construct | ✅ live (`src/lib/reports/ar-aging/`, reference implementation of docs/report-standard.md); settings: priority threshold, include deposits | Invoices: due date, amount, paid, credits, retainage |
-| Bid Timing | Select Interiors | ⏳ after probe | Deals: created, bid due; takeoff/proposal from timeline or custom fields |
+| A/R Aging | Design Construct | retired 2026-12-15, replaced by the Builder A/R Aging (MeasureSquare report); code kept (`src/lib/reports/ar-aging/`, reference implementation of docs/report-standard.md) | Invoices: due date, amount, paid, credits, retainage |
 | Financial Summary | M&P Flooring | ⏳ partial | Invoiced revenue + tax by month now; payments + COGS need the Payments/Bills endpoints |
 | Forecast, WIP variants, labor budget, claims | Provincial, Coverings, PK, Design Floors, Precision, Goduco, MeasureUp, MSS | Phase 2 | Standard API |
 

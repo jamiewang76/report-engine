@@ -12,50 +12,9 @@ export const isStarterId = (id: string) => id.startsWith(STARTER_PREFIX);
 
 type Starter = { id: string; name: string; description: string; definition: Record<string, unknown> };
 
-export const STARTERS: Starter[] = [
-  {
-    id: "starter-open-invoices-aged",
-    name: "Open invoices by company, aged",
-    description: "Invoices with a balance, by company, split by how many days past due they are.",
-    definition: {
-      schemaVersion: SCHEMA_VERSION, dataset: "invoices",
-      columns: [{ ref: "number" }, { ref: "account_name" }, { ref: "contact_name" }, { ref: "invoice_date" }, { ref: "due_date" }, { ref: "open_balance" }, { ref: "days_past_due" }],
-      filters: [{ field: "open_balance", op: "gt", value: 0 }],
-      groupBy: [{ field: "account_name" }],
-      pivot: { field: "aging" },
-      values: [{ id: "balance", agg: "sum", field: "open_balance", label: "Balance" }],
-      sort: [{ ref: "balance", dir: "desc" }],
-    },
-  },
-  {
-    id: "starter-jobs-won-by-month",
-    name: "Jobs won by month by owner",
-    description: "Contract Total of jobs won this year, by owner and month won.",
-    definition: {
-      schemaVersion: SCHEMA_VERSION, dataset: "jobs",
-      columns: [{ ref: "job" }, { ref: "account_name" }, { ref: "won_date" }, { ref: "contract_total" }],
-      filters: [{ field: "won_date", op: "preset", value: { preset: "this_year" }, ask: true }],
-      groupBy: [{ field: "owner_name" }],
-      pivot: { field: "won_date", bucket: "month" },
-      values: [{ id: "contract", agg: "sum", field: "contract_total", label: "Contract Total" }],
-      chart: { type: "bar", values: ["contract"] },
-    },
-  },
-  {
-    id: "starter-po-by-vendor-by-month",
-    name: "Purchase orders by vendor by month",
-    description: "Pre-Tax amount of purchase orders dated this year, by vendor and month.",
-    definition: {
-      schemaVersion: SCHEMA_VERSION, dataset: "purchase_orders",
-      columns: [{ ref: "number" }, { ref: "vendor_name" }, { ref: "order_date" }, { ref: "status" }, { ref: "pre_tax_total" }],
-      filters: [{ field: "order_date", op: "preset", value: { preset: "this_year" }, ask: true }],
-      groupBy: [{ field: "vendor_name" }],
-      pivot: { field: "order_date", bucket: "month" },
-      values: [{ id: "pre_tax", agg: "sum", field: "pre_tax_total", label: "Pre-Tax" }],
-      sort: [{ ref: "pre_tax", dir: "desc" }],
-    },
-  },
-];
+// Emptied 2026-12-15 (Jamie: the three starters weren't good enough). The mechanism stays for future ones; copies
+// customers already made from them are their own reports and are unaffected.
+export const STARTERS: Starter[] = [];
 
 /** A starter in the shape of a stored template row for one org (never written to the database). */
 export function starterRow(id: string, orgId: string): TemplateRow | null {

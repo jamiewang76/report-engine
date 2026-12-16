@@ -1,9 +1,23 @@
 import { describe, expect, it } from "vitest";
 import { REPORTS, getReport } from "./registry";
 import { configFromForm, defaultConfig, validateConfig } from "./schema";
+import type { ConfigSchema } from "./schema";
 
 const arAging = getReport("ar-aging")!;
-const forecast = getReport("provincial-forecast")!;
+// A nested ("records") settings schema, as a fixture (the Sales Forecast draft that had one was removed 2026-12-15).
+const forecast = {
+  configSchema: {
+    pipelines: {
+      type: "records", label: "Pipelines", help: "One row per pipeline.",
+      fields: {
+        pipeline: { type: "string", label: "Pipeline name" },
+        awaitingPoStages: { type: "stringList", label: "\"Awaiting PO\" stages" },
+        forecastableStages: { type: "stringList", label: "Forecastable stages" },
+      },
+    },
+    productTypeTags: { type: "stringList", label: "Product-type tags", help: "Job labels used to split the forecast by product type." },
+  } satisfies ConfigSchema,
+};
 
 describe("config schemas", () => {
   it("every catalog report has a valid default config and a unique id", () => {

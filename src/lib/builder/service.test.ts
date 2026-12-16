@@ -1,4 +1,5 @@
-import { beforeEach, describe, expect, it } from "vitest";
+import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
+import { STARTERS } from "./starters";
 import ExcelJS from "exceljs";
 import type { Session } from "@/lib/auth/session";
 import type { NewEvent } from "@/lib/access/store";
@@ -223,10 +224,32 @@ describe("running, logging and caching", () => {
 
 describe("B5: starter reports, rename, Excel export", () => {
   const STARTER = "starter-open-invoices-aged";
+  // No starters ship since 2026-12-15; the mechanism is tested with the former "aged invoices" starter as a fixture.
+  const fixture = {
+    id: STARTER, name: "Open invoices by company, aged", description: "Invoices with a balance, by company, split by how many days past due they are.",
+    definition: {
+      schemaVersion: 1, dataset: "invoices",
+      columns: [{ ref: "number" }, { ref: "account_name" }, { ref: "contact_name" }, { ref: "invoice_date" }, { ref: "due_date" }, { ref: "open_balance" }, { ref: "days_past_due" }],
+      filters: [{ field: "open_balance", op: "gt", value: 0 }],
+      groupBy: [{ field: "account_name" }],
+      pivot: { field: "aging" },
+      values: [{ id: "balance", agg: "sum", field: "open_balance", label: "Balance" }],
+      sort: [{ ref: "balance", dir: "desc" }],
+    },
+  };
+  beforeAll(() => { STARTERS.push(fixture); });
+  afterAll(() => { STARTERS.splice(0); });
 
-  it("every org sees the 3 starters, read-only; they run, export, and save as the user's own copy", async () => {
+  it("no starters ship by default", async () => {
+    STARTERS.splice(0);
+    expect(((await listTemplates(deps(), eve)).body as { starters: unknown[] }).starters).toEqual([]);
+    expect((await getTemplate(deps(), eve, STARTER)).status).toBe(404);
+    STARTERS.push(fixture);
+  });
+
+  it("every org sees the starters, read-only; they run, export, and save as the user's own copy", async () => {
     const list = (await listTemplates(deps(), eve)).body as { starters: { id: string; system: boolean; canEdit: boolean }[] };
-    expect(list.starters.map((s) => s.id)).toEqual(["starter-open-invoices-aged", "starter-jobs-won-by-month", "starter-po-by-vendor-by-month"]);
+    expect(list.starters.map((s) => s.id)).toEqual([STARTER]);
     expect(list.starters.every((s) => s.system && !s.canEdit)).toBe(true);
     expect((await getTemplate(deps(), eve, STARTER)).status).toBe(200);
     expect((await runSaved(deps(), ann, STARTER, {})).status).toBe(200);

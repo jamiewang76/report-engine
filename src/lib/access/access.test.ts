@@ -12,7 +12,10 @@ vi.mock("@/lib/reports/registry", async (importOriginal) => {
   const ar = orig.getReport("ar-aging")!;
   const liveAr = { ...ar, status: "live" as const };
   const retiredAr = { ...ar, id: "retired-ar", status: "retired" as const };
-  const reports = [...orig.REPORTS.map((r) => (r.id === "ar-aging" ? liveAr : r)), builtDraft, retiredAr];
+  // An unbuilt draft (definition only, no build): never visible, not even as a preview.
+  const { draftDefinition } = await import("@/lib/reports/draft");
+  const unbuiltDraft = draftDefinition({ id: "unbuilt-draft", name: "Unbuilt draft", description: "", requestedBy: [], configSchema: {} });
+  const reports = [...orig.REPORTS.map((r) => (r.id === "ar-aging" ? liveAr : r)), builtDraft, retiredAr, unbuiltDraft];
   return { ...orig, REPORTS: reports, getReport: (id: string) => reports.find((r) => r.id === id) };
 });
 import {
@@ -67,8 +70,8 @@ describe("report assignment check", () => {
 
   it("403 for a draft report even if an assignment row exists", async () => {
     const m = memoryStore();
-    m.assign("orgA", "bid-timing");
-    expect(await checkReportAccess(m.store, session(), "bid-timing")).toMatchObject({ ok: false, status: 403 });
+    m.assign("orgA", "unbuilt-draft");
+    expect(await checkReportAccess(m.store, session(), "unbuilt-draft")).toMatchObject({ ok: false, status: 403 });
     expect(await visibleReports(m.store, "orgA")).toEqual([]);
   });
 
@@ -85,7 +88,7 @@ describe("report assignment check", () => {
   it("sync only runs for orgs with an active live report", async () => {
     const m = memoryStore();
     m.assign("orgA", "ar-aging");
-    m.assign("orgC", "bid-timing"); // draft
+    m.assign("orgC", "unbuilt-draft"); // draft
     expect(await orgHasActiveReports(m.store, "orgA")).toBe(true);
     expect(await orgHasActiveReports(m.store, "orgB")).toBe(false);
     expect(await orgHasActiveReports(m.store, "orgC")).toBe(false);
@@ -222,6 +225,6 @@ describe("draft preview (Super Admin only)", () => {
     expect(await checkReportAccess(m.store, session(), "built-draft")).toMatchObject({ ok: false, status: 403 });
     expect(await checkReportAccess(m.store, session({ email: "x@measuresquare.com" }), "built-draft")).toMatchObject({ ok: false, status: 403 });
     expect(await checkReportAccess(m.store, session({ email: "owner@customer.com", superClaim: true }), "built-draft")).toMatchObject({ ok: false, status: 403 });
-    expect(await checkReportAccess(m.store, staff(), "bid-timing")).toMatchObject({ ok: false, status: 403 });
+    expect(await checkReportAccess(m.store, staff(), "unbuilt-draft")).toMatchObject({ ok: false, status: 403 });
   });
 });

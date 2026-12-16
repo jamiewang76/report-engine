@@ -63,7 +63,7 @@ User help: [docs/report-builder.md](docs/report-builder.md). Customers build the
 | Engine (pure: filters → formulas → group/pivot → totals) and formulas | `src/lib/builder/engine.ts`, `formula.ts` |
 | Service behind every `/api/builder/*` route (auth, visibility, run cache, logging, exports) | `src/lib/builder/service.ts` |
 | Who sees/edits a template | `src/lib/builder/access.ts` (same rules in SQL + RLS on `report_templates`) |
-| Starters (code) and MeasureSquare reports (`ms_reports`, Super Admin-built, ids `ms-…`) | `src/lib/builder/starters.ts`, `msReports.ts` |
+| Starters (code; none ship since 2026-12-15) and MeasureSquare reports (`ms_reports`, Super Admin-built, ids `ms-…`) | `src/lib/builder/starters.ts`, `msReports.ts` |
 | Excel / Notes in words | `src/lib/builder/excel.ts`, `describe.ts` |
 
 - Templates belong to one company and are never visible outside it; only the creator edits or deletes (soft delete). The company always comes from the session, never from the request.

@@ -8,9 +8,11 @@ report). Nothing you do here changes anything in the CRM.
 
 Your home page lists:
 
-- **Ready-made reports**: reports MeasureSquare made (marked *Created by MeasureSquare*). Open them, export them, or
-  **Duplicate** one to make your own version. You can't change the originals; MeasureSquare keeps them up to date.
-- **Custom reports**: reports you and your colleagues built.
+- **Ready-made reports** (when there are any): reports MeasureSquare made for every company (marked *Created by
+  MeasureSquare*). Open them, export them, or **Duplicate** one to make your own version. You can't change the originals;
+  MeasureSquare keeps them up to date.
+- **Custom reports**: reports MeasureSquare made for your company (marked *Created by MeasureSquare*, same rules), then
+  reports you and your colleagues built.
 - **Sync CRM data** brings in the latest changes from the CRM (usually under a minute). Data also syncs every night.
   If the last sync was less than 15 minutes ago, it asks you to confirm first.
 
@@ -237,6 +239,6 @@ Plus every **Job** field (listed under Jobs), shown as *Job: …*, from the job 
 
 ---
 
-*For MeasureSquare staff:* MeasureSquare reports (Ready-made reports made in the builder) are managed in **Admin →
-MeasureSquare reports**: build one with *+ New MeasureSquare report*, publish it, and give it to every company or assign
-it on each company's page. Admin → Report Builder shows each company's custom reports (read-only).
+*For MeasureSquare staff:* MeasureSquare reports are managed in **Admin → MeasureSquare reports**: build one with
+*+ New MeasureSquare report*, publish it, and give it to every company (customers see it under Ready-made reports) or
+assign it to companies on its card (they see it under Custom reports). Built-in reports are assigned there too. Admin → Report Builder shows each company's custom reports (read-only).

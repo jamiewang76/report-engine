@@ -113,7 +113,7 @@ export default function ReportLibrary({ readyMade, forCompany = [], custom: init
         </div>
       </div>
 
-      {(who === "all") && (
+      {who === "all" && readyMade.length > 0 && (
         <Section icon="layers" title="Ready-made reports" badge="Default library" badgeColor={["#eef2ff", blue]}
           subtitle="Standard reports for every company. Open one to run it on your latest data, or duplicate it to make it your own.">
           {ready.length ? <Items items={ready} view={view} ctx={ctx} /> : filtering ? <None /> : null}
