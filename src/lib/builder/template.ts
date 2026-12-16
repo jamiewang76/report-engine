@@ -62,7 +62,7 @@ export const templateSchema = z.object({
   pivot: z.object({ field: fieldRef, bucket: z.enum(PIVOT_BUCKETS).optional() }).strict().optional(),
   values: z.array(z.object({
     id: valueId,
-    agg: z.enum(["sum", "count", "count_distinct", "avg", "min", "max"]),
+    agg: z.enum(["sum", "count", "count_distinct", "avg", "min", "max", "sum_per_job"]),
     field: fieldRef.optional(), // omitted for count = number of records
     where: z.array(filterShape.omit({ ask: true, label: true })).max(LIMITS.whereFilters).optional(), // conditional (SUM IF / COUNT IF)
     label: label.optional(),
@@ -235,8 +235,10 @@ export function validateTemplate(input: unknown, customFields: readonly CustomFi
       if (v.agg !== "count") errors.push(`${where}: choose a field to ${v.agg.replace("_", " ")}`);
     } else {
       const f = rowIds.has(v.field) ? null : field(v.field, where);
-      if (f && !aggregatesFor(f).includes(v.agg)) {
-        errors.push(`${where}: ${name(f)} can't be ${({ sum: "summed", avg: "averaged", min: "used for a minimum", max: "used for a maximum", count: "counted", count_distinct: "counted" } as const)[v.agg]}`
+      if (v.agg === "sum_per_job" && (rowIds.has(v.field) || (f && !f.id.startsWith("job.")))) {
+        errors.push(`${where}: "Sum, once per job" is for Job fields (e.g. Job: Contract Total); use Sum for this one`);
+      } else if (f && !aggregatesFor(f).includes(v.agg)) {
+        errors.push(`${where}: ${name(f)} can't be ${({ sum: "summed", avg: "averaged", min: "used for a minimum", max: "used for a maximum", count: "counted", count_distinct: "counted", sum_per_job: "summed once per job" } as const)[v.agg]}`
           + (f.type === "percent" && (v.agg === "sum" || v.agg === "avg") ? "; use a summary formula (e.g. SUM(Profit) / SUM(Pre-tax)) so the total is weighted" : ""));
       }
       if (rowIds.has(v.field) && v.agg === "count_distinct") errors.push(`${where}: count distinct isn't available for calculated columns`);

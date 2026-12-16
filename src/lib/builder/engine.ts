@@ -228,8 +228,24 @@ function matches(type: Field["type"], op: string, v: unknown, arg: unknown, asOf
 
 type Rec = { row: CacheRow; job: CacheRow | null; v: Map<string, unknown> };
 
+/** "Once per" sums: the key of the linked record each value belongs to (records without one are skipped). */
+const ONCE_PER_KEY: Record<string, (r: Rec) => string | null> = {
+  sum_per_job: (r) => (r.job ? String(r.job.id) : null),
+};
+
 function aggregateValue(agg: string, type: Field["type"] | "number" | null, recs: Rec[], read: ((r: Rec) => unknown) | null): Cell {
   if (agg === "count" && !read) return recs.length;
+  const once = ONCE_PER_KEY[agg];
+  if (once) {
+    // Each linked record's value once (the first of its records here), summed: right on every level, since every level
+    // (group, parent group, grand total, pivot cell) aggregates its own records.
+    const seen = new Map<string, unknown>();
+    for (const r of recs) {
+      const k = once(r);
+      if (k != null && !seen.has(k)) seen.set(k, read!(r));
+    }
+    return aggregateValue("sum", type, [...seen.values()].map((v) => ({ row: {}, job: null, v: new Map([["x", v]]) })), (r) => r.v.get("x"));
+  }
   const vals = recs.map((r) => read!(r)).filter((x) => x != null && !(Array.isArray(x) && !x.length));
   switch (agg) {
     case "count": return vals.length;
@@ -463,7 +479,7 @@ export function runTemplate(input: EngineInput): EngineResult {
       const t = typeOf(v.field);
       const fmt = v.format ?? (v.agg === "count" || v.agg === "count_distinct" ? "number" : t === "money" ? "money" : t === "percent" ? "percent" : t === "date" ? "date" : "number");
       const fl = v.field ? (byId.get(v.field)?.label ?? def.rowFormulas.find((x) => x.id === v.field)?.label ?? v.field) : null;
-      const auto = v.agg === "count" && !fl ? "Count" : `${{ sum: "Sum", count: "Count", count_distinct: "Distinct", avg: "Average", min: "Min", max: "Max" }[v.agg]} of ${fl}`;
+      const auto = v.agg === "count" && !fl ? "Count" : `${{ sum: "Sum", count: "Count", count_distinct: "Distinct", avg: "Average", min: "Min", max: "Max", sum_per_job: "Sum (once per job)" }[v.agg]} of ${fl}`;
       return { id: v.id, label: v.label ?? auto, format: fmt as OutValue["format"], summary: false, agg: v.agg, ...(v.agg === "count" && !v.field && !v.where?.length ? { recordCount: true } : {}) };
     }),
     ...def.summaryFormulas.map((sf) => ({ id: sf.id, label: sf.label, format: (sf.format === "text" ? "number" : sf.format) as OutValue["format"], summary: true })),

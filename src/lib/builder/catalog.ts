@@ -14,7 +14,14 @@ import { BUCKETS as AR_BUCKETS, PRIORITIES, arFigures, priorityFor, termsFor, ty
 export type FieldType = "text" | "number" | "money" | "percent" | "date" | "boolean" | "tags";
 export type DatasetId = "jobs" | "invoices" | "purchase_orders" | "work_orders" | "bids" | "quotes" | "change_orders";
 export type RecordLink = "job" | "invoice" | "purchase_order" | "work_order" | "bid" | "quote" | "change_order";
-export type Aggregate = "sum" | "count" | "count_distinct" | "avg" | "min" | "max";
+export type Aggregate = "sum" | "count" | "count_distinct" | "avg" | "min" | "max" | "sum_per_job";
+
+/**
+ * Sums that take each linked record's value once (a Job's Contract Total on its invoices counts once per job, at every
+ * level). Each entry: the field-id prefix it applies to. Add "once per <record>" aggregates here; the engine keys them in
+ * ONCE_PER_KEY.
+ */
+export const ONCE_PER: Partial<Record<Aggregate, { prefix: string }>> = { sum_per_job: { prefix: "job." } };
 
 /** Run-time context for computed values. */
 export type FieldContext = { asOf: string /* YYYY-MM-DD in the org's time zone */; tagNames?: ReadonlyMap<string, string> };
@@ -73,7 +80,13 @@ export const CAPABILITIES: Record<FieldType, { filterable: boolean; groupable: b
 
 export const canGroup = (f: Field) => f.groupable ?? CAPABILITIES[f.type].groupable;
 export const canPivot = (f: Field) => f.pivotable ?? CAPABILITIES[f.type].pivotable;
-export const aggregatesFor = (f: Field) => CAPABILITIES[f.type].aggregates;
+/** What a field can be aggregated with: its type's defaults, plus "once per job" for Job money/number fields on other datasets. */
+export const aggregatesFor = (f: Pick<Field, "id" | "type">): Aggregate[] => {
+  const base = CAPABILITIES[f.type].aggregates;
+  const once = (Object.entries(ONCE_PER) as [Aggregate, { prefix: string }][])
+    .filter(([, o]) => f.id.startsWith(o.prefix) && (f.type === "money" || f.type === "number")).map(([a]) => a);
+  return once.length ? [...base, ...once] : base;
+};
 
 // ---------- helpers ----------
 

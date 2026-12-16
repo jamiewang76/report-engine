@@ -350,3 +350,20 @@ describe("several documents in one report", () => {
     expect(carryRef("job.owner_name", bids, ["bids"], bq, ["bids", "quotes"])?.id).toBe("job.owner_name");
   });
 });
+
+describe("Sum, once per job in the builder", () => {
+  const def = (agg: string): Def => ({ schemaVersion: 1, dataset: "invoices", columns: [{ ref: "number" }], filters: [], groupBy: [{ field: "job.job" }],
+    values: [{ id: "budget", agg, field: "job.contract_total" }], rowFormulas: [], summaryFormulas: [], sort: [] });
+  it("is offered for Job money fields only, and suggested instead of Max or Sum", async () => {
+    const cat = await catalog();
+    const inv = cat.datasets.find((d) => d.id === "invoices")!;
+    expect(inv.fields.find((f) => f.id === "job.contract_total")!.aggregates).toContain("sum_per_job");
+    expect(inv.fields.find((f) => f.id === "amount")!.aggregates).not.toContain("sum_per_job");
+    const html = (agg: string) => render(<Builder catalog={cat} initial={{ id: "t", name: "x", description: "", visibility: "org", definition: def(agg), canEdit: true }} openStep="values" />);
+    expect(html("max")).toContain("Use Sum, once per job");
+    expect(html("max")).toContain("not in totals");
+    expect(html("sum")).toContain("Use Sum, once per job");
+    expect(html("sum_per_job")).not.toContain("Use Sum, once per job");
+    expect(html("sum_per_job")).toContain("Sum, once per job");
+  });
+});

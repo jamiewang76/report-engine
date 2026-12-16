@@ -874,6 +874,15 @@ function ValuesStep({ def, fields, update, takenIds }: { def: Def; fields: Catal
               </select>
               <FieldSelect fields={aggFields(v.agg)} value={v.field} allowNone={v.agg === "count" ? "Records" : "Choose a field…"} onChange={(id) => set({ field: id || undefined })} />
             </div>
+            {(v.agg === "sum" || v.agg === "max" || v.agg === "avg") && v.field && fields.find((f) => f.id === v.field)?.aggregates.includes("sum_per_job") && (
+              <div style={{ ...noteBox, display: "flex", gap: 8, alignItems: "center", flexWrap: "wrap" }}>
+                <span style={{ flex: 1, minWidth: 180 }}>
+                  A job has one {fields.find((f) => f.id === v.field)?.label.replace(/^Job: /, "")} but can have many {def.datasets ? "records" : "rows"} here, so
+                  {v.agg === "sum" ? " Sum counts it once per row." : v.agg === "max" ? " Maximum is right per job but not in totals (the largest job, not all of them)." : " Average weighs jobs by their number of rows."}
+                </span>
+                <button type="button" style={btn("plain")} onClick={() => set({ agg: "sum_per_job" })}>Use Sum, once per job</button>
+              </div>
+            )}
             <div style={{ display: "flex", gap: 6, alignItems: "center" }}>
               <input aria-label="Value name" style={{ ...input, flex: 1 }} value={v.label ?? ""} maxLength={80} placeholder="Name" onChange={(e) => set({ label: e.target.value || undefined })} />
               <span style={{ ...muted, fontSize: 11 }} title="Use this name in summary formulas">id: {v.id}</span>

@@ -3,7 +3,7 @@ import type { Session } from "@/lib/auth/session";
 import type { EventAction } from "@/lib/access/store";
 import type { Store, TemplateRow, TemplateVisibility } from "@/lib/store/types";
 import { canEdit } from "./access";
-import { COMBINABLE, COMING_SOON, DATASETS, CAPABILITIES, canGroup, canPivot, catalogFor, combinedCatalogFor, datasetsLabel, datasetsOf, DOCUMENT_NAME, type CombinedField, type CustomField, type DatasetId, type Field } from "./catalog";
+import { COMBINABLE, COMING_SOON, DATASETS, CAPABILITIES, aggregatesFor, canGroup, canPivot, catalogFor, combinedCatalogFor, datasetsLabel, datasetsOf, DOCUMENT_NAME, type CombinedField, type CustomField, type DatasetId, type Field } from "./catalog";
 import { runTemplate, type EngineResult } from "./engine";
 import { loadTemplateData, type LoadedData } from "./load";
 import { resolveFilters, SCHEMA_VERSION, validateTemplate, type TemplateDefinition } from "./template";
@@ -113,7 +113,7 @@ export async function getCatalog(d: Deps, s: Session | null): Promise<Reply> {
     const c = f as CombinedField;
     return {
       id: f.id, label: f.label, type: f.type, description: f.description ?? null, link: f.link ?? null, hidden: !!f.hidden,
-      filterable: CAPABILITIES[f.type].filterable, groupable: canGroup(f), pivotable: canPivot(f), aggregates: CAPABILITIES[f.type].aggregates,
+      filterable: CAPABILITIES[f.type].filterable, groupable: canGroup(f), pivotable: canPivot(f), aggregates: aggregatesFor(f),
       // several documents: fields only some have (columns only), and each document's own field id (to carry choices over)
       ...(c.perDataset ? { partial: c.partial, onlyOn: c.partial ? Object.keys(c.perDataset).map((d) => DOCUMENT_NAME[d as DatasetId] + "s") : undefined,
         from: Object.fromEntries(Object.entries(c.perDataset).map(([d, x]) => [d, x!.id])) } : {}),

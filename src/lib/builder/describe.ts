@@ -13,7 +13,7 @@ type FilterLike = { field: string; op: string; value?: unknown };
  * so a report reads the same everywhere. Pure (no React, no network).
  */
 
-export const AGG_LABEL: Record<string, string> = { sum: "Sum", count: "Count", count_distinct: "Count distinct", avg: "Average", min: "Minimum", max: "Maximum" };
+export const AGG_LABEL: Record<string, string> = { sum: "Sum", count: "Count", count_distinct: "Count distinct", avg: "Average", min: "Minimum", max: "Maximum", sum_per_job: "Sum, once per job" };
 export const PRESET_LABEL: Record<string, string> = {
   today: "Today", this_week: "This week", this_month: "This month", last_month: "Last month", this_quarter: "This quarter",
   last_quarter: "Last quarter", this_year: "This year", year_to_date: "Year to date", last_year: "Last year",
