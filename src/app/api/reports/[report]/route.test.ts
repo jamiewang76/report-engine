@@ -11,6 +11,12 @@ const runReport = vi.fn();
 vi.mock("@/lib/auth/session", () => ({ getSession: async () => currentSession }));
 vi.mock("@/lib/store", () => ({ store: () => m.store }));
 vi.mock("@/lib/reports/runner", () => ({ runReport: (...a: unknown[]) => runReport(...a) }));
+// The built-in A/R Aging was retired 2026-12-15; these route tests keep using it (and its fixtures) as a live report.
+vi.mock("@/lib/reports/registry", async (importOriginal) => {
+  const orig = await importOriginal<typeof import("@/lib/reports/registry")>();
+  const reports = orig.REPORTS.map((r) => (r.id === "ar-aging" ? { ...r, status: "live" as const } : r));
+  return { ...orig, REPORTS: reports, getReport: (id: string) => reports.find((r) => r.id === id) };
+});
 
 const { GET } = await import("./route");
 const call = (qs = "") => GET(new NextRequest(`http://localhost/api/reports/ar-aging${qs}`), { params: Promise.resolve({ report: "ar-aging" }) });

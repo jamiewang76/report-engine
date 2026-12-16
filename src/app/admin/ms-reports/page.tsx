@@ -70,7 +70,7 @@ export default async function AdminMsReports({ searchParams }: { searchParams: P
       </>
     );
   };
-  const builtIn = REPORTS;
+  const builtIn = REPORTS.filter((r) => r.status !== "retired");
 
   return (
     <>

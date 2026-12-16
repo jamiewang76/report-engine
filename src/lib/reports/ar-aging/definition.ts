@@ -39,7 +39,7 @@ export const definition: ReportDefinition = {
   id: "ar-aging",
   name: "A/R Aging",
   description: "Open invoices by days past due, with retainage held separately.",
-  status: "live",
+  status: "retired", // 2026-12-15: replaced by the Builder A/R Aging (MeasureSquare report); code kept for its rules and parity tests
   version: "2.1.0",
   requestedBy: ["Design Construct"],
   dataSources: { tables: ["invoices", "deals"], endpoints: ["/api/Invoices", "/api/Invoices/{id}", "/api/Deals/{id}"] },

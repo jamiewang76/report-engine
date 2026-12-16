@@ -7,7 +7,13 @@ vi.mock("@/lib/reports/registry", async (importOriginal) => {
   const orig = await importOriginal<typeof import("@/lib/reports/registry")>();
   const base = orig.getReport("financial-summary")!;
   const builtDraft = { ...base, id: "built-draft", status: "draft" as const };
-  return { ...orig, REPORTS: [...orig.REPORTS, builtDraft], getReport: (id: string) => (id === "built-draft" ? builtDraft : orig.getReport(id)) };
+  // These tests use the A/R Aging fixtures as their example live report; the real one was retired 2026-12-15
+  // (replaced by the Builder version). "retired-ar" is the real, retired one.
+  const ar = orig.getReport("ar-aging")!;
+  const liveAr = { ...ar, status: "live" as const };
+  const retiredAr = { ...ar, id: "retired-ar", status: "retired" as const };
+  const reports = [...orig.REPORTS.map((r) => (r.id === "ar-aging" ? liveAr : r)), builtDraft, retiredAr];
+  return { ...orig, REPORTS: reports, getReport: (id: string) => reports.find((r) => r.id === id) };
 });
 import {
   checkReportAccess, isMeasureSquareEmail, isSuperAdmin, logViewEmpty, orgHasActiveReports, recordSignIn,
@@ -20,6 +26,13 @@ const session = (o: Partial<Session> = {}): Session => ({
 });
 
 describe("report assignment check", () => {
+  it("a retired report is refused even while still assigned, and isn't listed", async () => {
+    const m = memoryStore();
+    m.assign("orgA", "retired-ar");
+    expect(await checkReportAccess(m.store, session(), "retired-ar")).toMatchObject({ ok: false, status: 403 });
+    expect((await visibleReports(m.store, "orgA")).map((r) => r.id)).not.toContain("retired-ar");
+  });
+
   it("allows a live report assigned to the session's org and passes validated config", async () => {
     const m = memoryStore();
     m.assign("orgA", "ar-aging", { priorityThreshold: 5000 });
