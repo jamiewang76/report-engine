@@ -78,8 +78,8 @@ export default async function AdminMsReports({ searchParams }: { searchParams: P
       <div style={{ display: "flex", justifyContent: "space-between", alignItems: "flex-end", gap: 16, marginBottom: 16, flexWrap: "wrap" }}>
         <div style={{ ...muted, maxWidth: 720 }}>
           Every report MeasureSquare gives customers. Report Builder reports go to every company or to the companies you
-          assign; built-in reports go only to the companies you assign. Customers see live ones under Ready-made
-          reports, marked Created by MeasureSquare; they can run, export and duplicate them, never change them. Your edits reach
+          assign; built-in reports go only to the companies you assign. Customers see live ones marked Created by
+          MeasureSquare: under Ready-made reports when given to every company, under Custom reports when assigned to theirs; they can run, export and duplicate them, never change them. Your edits reach
           every company it&apos;s given to. Drafts are seen only by Super Admins.
         </div>
         <a href={p("/builder?ms=1")} style={{ ...button(true), textDecoration: "none" }}>+ New MeasureSquare report</a>

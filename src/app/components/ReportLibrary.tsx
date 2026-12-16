@@ -4,8 +4,8 @@ import { p } from "@/lib/basePath";
 import { Icon, type IconName } from "./icons";
 
 /**
- * The customer's reports library (homepage): Ready-made reports (built-in reports assigned to the company + the starter
- * reports every company gets) and Custom reports (Report Builder reports the user made or colleagues shared), as cards
+ * The customer's reports library (homepage): Ready-made reports (only reports every company gets) and Custom reports
+ * (reports MeasureSquare made for this company, then Report Builder reports the user made or colleagues shared), as cards
  * or a list, with search, a type filter and a "who made it" filter. Each report has Open report → and a ⋯ menu with
  * the rest (downloads, rename, edit, duplicate, delete); what's in the menu is `menuItems()`.
  */
@@ -30,12 +30,12 @@ const control: React.CSSProperties = { height: 40, borderRadius: 10, border: "1p
 const linkBtn: React.CSSProperties = { border: "none", background: "none", padding: 0, color: blue, cursor: "pointer", fontSize: 14, fontWeight: 600, textDecoration: "none", display: "inline-flex", alignItems: "center", gap: 6 };
 const smallBtn: React.CSSProperties = { padding: "5px 10px", borderRadius: 8, border: "1px solid #d0d5dd", background: "#fff", color: ink, fontSize: 13, cursor: "pointer" };
 
-export default function ReportLibrary({ readyMade, custom: initialCustom, builder }: { readyMade: LibraryItem[]; custom: LibraryItem[]; builder: boolean }) {
+export default function ReportLibrary({ readyMade, forCompany = [], custom: initialCustom, builder }: { readyMade: LibraryItem[]; forCompany?: LibraryItem[]; custom: LibraryItem[]; builder: boolean }) {
   const [custom, setCustom] = useState(initialCustom);
   const [q, setQ] = useState("");
   const [kind, setKind] = useState<"all" | Kind>("all");
   const [who, setWho] = useState<"all" | "mine" | "shared">("all");
-  const [view, setView] = useState<"grid" | "list">(readyMade.length + initialCustom.length > 15 ? "list" : "grid");
+  const [view, setView] = useState<"grid" | "list">(readyMade.length + forCompany.length + initialCustom.length > 15 ? "list" : "grid");
   const [mounted, setMounted] = useState(false);
   useEffect(() => {
     setMounted(true);
@@ -77,9 +77,10 @@ export default function ReportLibrary({ readyMade, custom: initialCustom, builde
     (kind === "all" || r.kind === kind) &&
     (!needle || `${r.name} ${r.description} ${r.createdBy ?? ""} ${KIND[r.kind].label}`.toLowerCase().includes(needle));
   const ready = who === "all" ? readyMade.filter(match) : [];
-  const mine = custom.filter((r) => match(r) && (who === "all" || (who === "mine") === !!r.mine));
+  // Made for the company by MeasureSquare first (counts as "shared with me"), then the company's own Builder reports.
+  const mine = [...forCompany.filter((r) => match(r) && who !== "mine"), ...custom.filter((r) => match(r) && (who === "all" || (who === "mine") === !!r.mine))];
   const filtering = !!needle || kind !== "all" || who !== "all";
-  const kinds = [...new Set([...readyMade, ...custom].map((r) => r.kind))];
+  const kinds = [...new Set([...readyMade, ...forCompany, ...custom].map((r) => r.kind))];
 
   const ctx: CardCtx = { busy, error, renaming, setRenaming, rename, confirmDelete, setConfirmDelete, remove, act, mounted };
 
@@ -121,8 +122,8 @@ export default function ReportLibrary({ readyMade, custom: initialCustom, builde
 
       {builder && (
         <Section icon="user" title="Custom reports" badge="Your workspace" badgeColor={["#ecfdf3", "#067647"]}
-          subtitle="Reports you built, and ones your colleagues shared. They always run on your latest data.">
-          {mine.length ? <Items items={mine} view={view} ctx={ctx} /> : filtering && custom.length ? <None /> : (
+          subtitle="Reports made for your company by MeasureSquare, reports you built, and ones your colleagues shared. They always run on your latest data.">
+          {mine.length ? <Items items={mine} view={view} ctx={ctx} /> : filtering && (custom.length || forCompany.length) ? <None /> : (
             <div style={{ ...cardBox, borderStyle: "dashed", padding: 28, textAlign: "center", color: sub, display: "grid", gap: 12, justifyItems: "center" }}>
               <div>You haven&apos;t built any reports yet. Pick what to report on, group and total it, and save it here.</div>
               <a href={p("/builder")} style={{ ...linkBtn }}><Icon name="plus" /> Build a report</a>

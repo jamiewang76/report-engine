@@ -9,6 +9,7 @@ import { listMsReports, listStarters, listTemplates } from "@/lib/builder/servic
 import AppHeader from "./components/AppHeader";
 import RefreshPanel from "./components/RefreshPanel";
 import ReportLibrary from "./components/ReportLibrary";
+import { msId } from "@/lib/builder/msReports";
 import { fromTemplate, kindOf, type HomeTemplate, type LibraryItem } from "./components/library";
 import { Icon } from "./components/icons";
 
@@ -18,8 +19,8 @@ const card: React.CSSProperties = { background: "#fff", border: "1px solid #e5e5
 
 /**
  * Customer homepage (spec "Customer homepage"): Reports title + Build a report, when the data was last synced (+ Sync CRM
- * data), then the library (ReportLibrary): Ready-made reports (built-in reports assigned to the org + the starter reports
- * every org gets) and Custom reports (Report Builder), as cards or a list with search and filters.
+ * data), then the library (ReportLibrary): Ready-made reports (for every company: starters + MeasureSquare reports for
+ * everyone) and Custom reports (made for this company by MeasureSquare, then Report Builder reports), as cards or a list.
  * Reads only: nothing here triggers a CRM sync.
  */
 export default async function Home({ searchParams }: { searchParams: Promise<{ error?: string }> }) {
@@ -51,9 +52,16 @@ export default async function Home({ searchParams }: { searchParams: Promise<{ e
   const mine: HomeTemplate[] = builder ? ((((await listTemplates({ store: store() }, s)).body as { templates?: Listed[] }).templates ?? []).map(withDataset)) : [];
   // Built-in reports: the one data set they report on (besides jobs), else a summary.
   const builtinKind = (tables: string[]) => { const t = tables.filter((x) => x !== "deals"); return kindOf(t.length === 1 ? t[0] : tables.length === 1 ? "jobs" : "summary"); };
+  // Ready-made = reports every company gets (starters, MeasureSquare reports for every company). Reports MeasureSquare
+  // made for this company (assigned built-in reports, MeasureSquare reports for selected companies) are listed under
+  // Custom reports, marked Created by MeasureSquare (Jamie, 2026-12-15). Without the Builder there's one list.
+  const forEveryone = new Set((builder ? await store().msReports.list() : []).filter((m) => m.audience === "all").map((m) => msId(m.id)));
+  const builtins: LibraryItem[] = reports.map((r) => ({ id: r.id, source: "builtin" as const, name: r.name, description: r.description, kind: builtinKind(r.dataSources?.tables ?? []) }));
+  const msItems = msReports.map((t) => fromTemplate(t, "starter"));
+  const forCompany: LibraryItem[] = builder ? [...builtins, ...msItems.filter((t) => !forEveryone.has(t.id))] : [];
   const readyMade: LibraryItem[] = [
-    ...reports.map((r) => ({ id: r.id, source: "builtin" as const, name: r.name, description: r.description, kind: builtinKind(r.dataSources?.tables ?? []) })),
-    ...msReports.map((t) => fromTemplate(t, "starter")),
+    ...(builder ? [] : builtins),
+    ...msItems.filter((t) => forEveryone.has(t.id)),
     ...starters.map((t) => fromTemplate(t, "starter")),
   ];
   if (!reports.length && !builder) await logViewEmpty(store(), s);
@@ -90,7 +98,7 @@ export default async function Home({ searchParams }: { searchParams: Promise<{ e
               )}
             </div>
             {status && <RefreshPanel status={status} />}
-            <ReportLibrary readyMade={readyMade} custom={mine.map((t) => fromTemplate(t))} builder={builder} />
+            <ReportLibrary readyMade={readyMade} forCompany={forCompany} custom={mine.map((t) => fromTemplate(t))} builder={builder} />
           </>
         )}
 

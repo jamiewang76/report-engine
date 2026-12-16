@@ -190,6 +190,21 @@ describe("B5 pages", () => {
     expect(noBuilder).not.toContain("Custom reports");
   });
 
+  it("reports made for one company sit under Custom reports, marked Created by MeasureSquare; Ready-made keeps only every-company reports", async () => {
+    const { default: ReportLibrary } = await import("../components/ReportLibrary");
+    const { fromTemplate } = await import("../components/library");
+    const base = { description: "", visibility: "org" as const, dataset: "invoices", createdAt: "2026-12-10T00:00:00Z", updatedAt: "2026-12-14T00:00:00Z", lastRunAt: null, mine: false, canEdit: false };
+    const starter = fromTemplate({ ...base, id: "starter-x", name: "Everyone report", createdBy: "MeasureSquare" }, "starter");
+    const forUs = fromTemplate({ ...base, id: "ms-1", name: "Company only report", createdBy: "MeasureSquare" }, "starter");
+    const html = render(<ReportLibrary readyMade={[starter]} forCompany={[forUs]} custom={[]} builder />);
+    const [ready, custom] = html.split("Custom reports");
+    expect(ready).toContain("Everyone report");
+    expect(ready).not.toContain("Company only report");
+    expect(custom).toContain("Company only report");
+    expect(custom).toContain("Created by MeasureSquare");
+    expect(custom).not.toContain("You haven&#x27;t built any reports yet");
+  });
+
   it("chart: one axis, a bar per group, legend only for two series, nothing without a chart", async () => {
     const { default: Chart } = await import("./Chart");
     const cat = await catalog();
