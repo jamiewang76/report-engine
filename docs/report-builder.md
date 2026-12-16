@@ -28,13 +28,25 @@ Click **Build a report**. The steps are on the left; the preview on the right up
 2. **Columns**: the fields to show, in order (up to 30). Use ↑ ↓ to reorder; give a column its own heading if you like.
 3. **Filters**: which records to include (up to 20). For example *Status is any of Sent, Paid*, *Status is not any of Lost, Cancelled* (blanks count as “not any of”), *Balance greater than 0*,
    *Invoice Date this year*. Tick **Ask when running** to let whoever runs the report choose the value each time.
+   **Won Date open as of** (Jobs, or *Job: Won Date* elsewhere) keeps jobs that were open on a date: won on or before
+   it and not closed by then (no Closed Date, or closed after it). Choose *Today* or a date; with *Ask when running* you
+   get a WIP list as of any past date, e.g. 2026-06-30.
 4. **Group rows by**: up to two levels, e.g. Company, then Job. Dates can be grouped by day, week, month, quarter or year.
    Each group gets a subtotal and the report a grand total.
 5. **Split into columns by**: turns one field into columns, e.g. one column per month, or per Aging bucket.
 6. **Values (totals)**: what to add up: Sum, Count, Count distinct, Average, Minimum or Maximum of a field. A value can
    have its own condition, e.g. *Sum of Amount where Status is Paid*.
+   **Sum, once per job** is for a Job's figure on Invoices, POs, WOs, Bids…, where a job has many rows (e.g. *Job:
+   Contract Total*, *Job: Est. Labor Cost*): it adds each job's figure once, in every group and in the grand total, so a
+   summary formula like *Committed ÷ Budget* is right at every level. (Sum would count it once per row; Maximum is right
+   per job but its total is only the largest job.) The builder suggests it when you pick Sum or Maximum of a Job figure.
 7. **Calculated**: your own formulas with + − × ÷ and brackets, on fields (a calculated column, per row) or on values (a
    calculated total), e.g. `contract_total - pre_tax_total`. Blanks count as 0; dividing by zero shows "–".
+   **Dates** (calculated columns): `later_date - earlier_date` is the number of whole days, e.g. lead time
+   `bid_due_at - created_on` (negative when the second date is later). `DAYS(later, earlier)` is the same, and
+   `TODAY()` is today, e.g. days since created: `TODAY() - created_on`. Days are counted on calendar dates in your
+   company's time zone (a job created at 11:30 pm counts as that day). A blank date leaves the result blank, and
+   averages skip blanks. Use the *Number* format. Dates can't be added together or used in summary formulas.
 8. **Sort and limit**: sort by up to three columns or values; optionally keep only the top N (up to 1,000).
 9. **Chart**: a bar or line chart of one or two values.
 
@@ -87,6 +99,11 @@ click **Run**.
 - Invoices, Purchase Orders and Work Orders can use every field of their **Job** (shown as *Job: …*), e.g. *Job:
   Pipeline* or *Job: Contract Total*.
 - Payments by date, Bills, Expenses and Inventory aren't available from the CRM yet; they show as *Coming soon*.
+- **When a bid or quote was sent** isn't recorded by the CRM (only its current status, e.g. Sent or Approved), so there
+  is no "proposal sent" date. If your company tracks it, a Job custom date field (e.g. *Proposal Submitted*) appears
+  among the fields and works in filters and date formulas.
+- **Later**: filters combine with AND only; "either … or" groups of conditions aren't available yet (Open as of covers
+  the common WIP case).
 
 ## Fields
 
