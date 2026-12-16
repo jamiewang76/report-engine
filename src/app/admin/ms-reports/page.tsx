@@ -1,6 +1,6 @@
 import { p } from "@/lib/basePath";
 import { requireSuperAdminPage } from "@/lib/admin/guard";
-import { activeAssignmentsWithOrgs, orgOverview, userLabels } from "@/lib/admin/data";
+import { activeAssignmentsWithOrgs, builtinEveryCompany, orgOverview, userLabels } from "@/lib/admin/data";
 import { REPORTS } from "@/lib/reports/registry";
 import { adminListMs, isMsId, msPublic } from "@/lib/builder/msReports";
 import { store } from "@/lib/store";
@@ -71,14 +71,20 @@ export default async function AdminMsReports({ searchParams }: { searchParams: P
     );
   };
   const builtIn = REPORTS.filter((r) => r.status !== "retired");
+  const everyone = await builtinEveryCompany();
+  const audienceOp = (id: string, value: "everyone" | "selected", label: string) => (
+    <form action={assignAction(id)} method="post" style={{ margin: 0 }}>
+      <input type="hidden" name="op" value={value} />
+      <button type="submit" style={button()}>{label}</button>
+    </form>
+  );
 
   return (
     <>
       <AdminNav active="ms" />
       <div style={{ display: "flex", justifyContent: "space-between", alignItems: "flex-end", gap: 16, marginBottom: 16, flexWrap: "wrap" }}>
         <div style={{ ...muted, maxWidth: 720 }}>
-          Every report MeasureSquare gives customers. Report Builder reports go to every company or to the companies you
-          assign; built-in reports go only to the companies you assign. Customers see live ones marked Created by
+          Every report MeasureSquare gives customers, to every company or to the companies you assign. Customers see live ones marked Created by
           MeasureSquare: under Ready-made reports when given to every company, under Custom reports when assigned to theirs; they can run, export and duplicate them, never change them. Your edits reach
           every company it&apos;s given to. Drafts are seen only by Super Admins.
         </div>
@@ -123,21 +129,27 @@ export default async function AdminMsReports({ searchParams }: { searchParams: P
       </div>
 
       <h2 style={{ fontSize: 18, margin: "28px 0 4px" }}>Built-in reports</h2>
-      <div style={{ ...muted, marginBottom: 12 }}>Reports built in code. Assigned with default settings; change a company&apos;s settings on its page.</div>
+      <div style={{ ...muted, marginBottom: 12 }}>Reports built in code, with default settings; change a company&apos;s settings on its page (assign it there first if it&apos;s given to every company).</div>
       <div style={{ display: "grid", gap: 16 }}>
         {builtIn.map((r) => (
           <div key={r.id} id={r.id} style={card}>
             <div style={{ display: "flex", justifyContent: "space-between", gap: 12, alignItems: "flex-start", flexWrap: "wrap" }}>
               <div>
-                <strong>{r.name}</strong> <Badge tone="gray">Built-in</Badge> <Badge tone={statusTone(r.status)}>{r.status}</Badge>
+                <strong>{r.name}</strong> <Badge tone="gray">Built-in</Badge> <Badge tone={statusTone(r.status)}>{r.status}</Badge>{" "}
+                {r.status === "live" && <Badge tone="blue">{everyone.has(r.id) ? "Every company" : `${assignments.filter((a) => a.report_id === r.id).length} compan${assignments.filter((a) => a.report_id === r.id).length === 1 ? "y" : "ies"}`}</Badge>}
                 <div style={{ marginTop: 6, fontSize: 14 }}>{r.description}</div>
               </div>
-              {r.status === "draft" && r.build && (
-                <a href={p(`/reports/${r.id}`)} style={{ ...button(), textDecoration: "none" }} title="Runs on your current company">Preview</a>
-              )}
+              <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
+                {r.status === "draft" && r.build && (
+                  <a href={p(`/reports/${r.id}`)} style={{ ...button(), textDecoration: "none" }} title="Runs on your current company">Preview</a>
+                )}
+                {r.status === "live" && (everyone.has(r.id) ? audienceOp(r.id, "selected", "Only assigned companies") : audienceOp(r.id, "everyone", "Give to every company"))}
+              </div>
             </div>
             <div style={{ marginTop: 12 }}>
-              {r.status === "live" ? <Assigned id={r.id} /> : <div style={muted}>Draft: can be assigned once it&apos;s live.</div>}
+              {r.status !== "live" ? <div style={muted}>Draft: can be assigned once it&apos;s live.</div>
+                : everyone.has(r.id) ? (() => { const n = assignments.filter((a) => a.report_id === r.id).length; return <div style={muted}>Every company sees it.{n > 0 && ` (${n} earlier assignment${n === 1 ? "" : "s"} kept, with their settings, in case you switch back.)`}</div>; })()
+                : <Assigned id={r.id} />}
             </div>
           </div>
         ))}

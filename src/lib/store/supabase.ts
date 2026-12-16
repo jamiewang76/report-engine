@@ -267,6 +267,9 @@ const orgs: OrgsRepo = {
   async updateAssignmentConfig(id, config) {
     must(await db().from("report_assignments").update({ config }).eq("id", id).is("revoked_at", null));
   },
+  async setEveryCompany() {
+    throw new Error("Giving a built-in report to every company needs STORE=postgres (every_company_reports is Appwrite only)");
+  },
 };
 
 // ---------- sync jobs (locks, resume cursors): Appwrite Functions only ----------
@@ -316,6 +319,10 @@ export const supabaseStore: Store = {
     const { data } = must(await db().from("report_assignments").select("id, org_id, report_id, config")
       .eq("org_id", orgId).is("revoked_at", null));
     return (data ?? []).map((r) => ({ id: r.id as number, orgId: r.org_id as string, reportId: r.report_id as string, config: (r.config ?? {}) as Record<string, unknown> }));
+  },
+  // every_company_reports exists only on Appwrite PostgreSQL (0013); Supabase is read-only since the cutover.
+  async everyCompanyReports() {
+    return [];
   },
   async isListedSuperAdmin(userId) {
     const { data } = must(await db().from("super_admins").select("user_id").eq("user_id", userId).maybeSingle());

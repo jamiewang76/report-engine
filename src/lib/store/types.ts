@@ -161,6 +161,8 @@ export interface OrgsRepo {
   /** Revoke the active assignment; returns its config, or null if none was active. */
   revokeAssignment(orgId: string, reportId: string, by: string, at: Date): Promise<Record<string, unknown> | null>;
   updateAssignmentConfig(id: number, config: Record<string, unknown>): Promise<void>;
+  /** Give a built-in report to every company (on) or back to assigned companies only (off). Returns whether it changed. */
+  setEveryCompany(reportId: string, on: boolean, by: string): Promise<boolean>;
 }
 
 export type TemplateVisibility = "org" | "private";

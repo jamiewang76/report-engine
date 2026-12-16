@@ -55,12 +55,16 @@ export default async function Home({ searchParams }: { searchParams: Promise<{ e
   // Ready-made = reports every company gets (starters, MeasureSquare reports for every company). Reports MeasureSquare
   // made for this company (assigned built-in reports, MeasureSquare reports for selected companies) are listed under
   // Custom reports, marked Created by MeasureSquare (Jamie, 2026-12-15). Without the Builder there's one list.
-  const forEveryone = new Set((builder ? await store().msReports.list() : []).filter((m) => m.audience === "all").map((m) => msId(m.id)));
+  const forEveryone = new Set([
+    ...(builder ? await store().msReports.list() : []).filter((m) => m.audience === "all").map((m) => msId(m.id)),
+    ...(await store().everyCompanyReports()), // built-in reports given to every company (0013)
+  ]);
   const builtins: LibraryItem[] = reports.map((r) => ({ id: r.id, source: "builtin" as const, name: r.name, description: r.description, kind: builtinKind(r.dataSources?.tables ?? []) }));
   const msItems = msReports.map((t) => fromTemplate(t, "starter"));
-  const forCompany: LibraryItem[] = builder ? [...builtins, ...msItems.filter((t) => !forEveryone.has(t.id))] : [];
+  // A company with its own assignment of an every-company built-in (own settings) still sees it as Ready-made.
+  const forCompany: LibraryItem[] = builder ? [...builtins.filter((r) => !forEveryone.has(r.id)), ...msItems.filter((t) => !forEveryone.has(t.id))] : [];
   const readyMade: LibraryItem[] = [
-    ...(builder ? [] : builtins),
+    ...(builder ? builtins.filter((r) => forEveryone.has(r.id)) : builtins),
     ...msItems.filter((t) => forEveryone.has(t.id)),
     ...starters.map((t) => fromTemplate(t, "starter")),
   ];

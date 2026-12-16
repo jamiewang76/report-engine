@@ -379,6 +379,18 @@ describe.skipIf(!URL)("postgres store (live, rolled back)", () => {
     }
   });
 
+  it("every_company_reports (0013): give / take back a built-in report, idempotent, ids checked, action logged", async () => {
+    const id = "re-test-every";
+    expect(await s.orgs.setEveryCompany(id, true, "admin1")).toBe(true);
+    expect(await s.orgs.setEveryCompany(id, true, "admin1")).toBe(false);
+    expect(await s.everyCompanyReports()).toContain(id);
+    expect(await s.orgs.setEveryCompany(id, false, "admin1")).toBe(true);
+    expect(await s.orgs.setEveryCompany(id, false, "admin1")).toBe(false);
+    expect(await s.everyCompanyReports()).not.toContain(id);
+    await expect(s.orgs.setEveryCompany("ms-abc", true, "admin1")).rejects.toThrow(/check constraint/);
+    await s.events.insert({ orgId: null, userId: "admin1", userEmail: null, reportId: id, action: "admin_audience_change", params: { everyCompany: true }, rowCount: null });
+  });
+
   it("admin_template_overview (B6): counts per company across orgs, though report_templates is org-scoped", async () => {
     const def = { schemaVersion: 1, dataset: "invoices", columns: [{ ref: "number" }] };
     const base = { created_by_name: null, description: "", definition: def, schema_version: 1 };

@@ -151,6 +151,21 @@ export async function assignReport(s: Session, orgId: string, reportId: string, 
   await logEvent(store(), { ...actor(s), orgId, reportId, action: "admin_assign", params: { after: v.value } });
 }
 
+/**
+ * Give a built-in report to every company (on), or back to only the companies assigned to it (off). Live reports only.
+ * Existing assignments are kept either way (they carry a company's own settings and who had it before).
+ */
+export async function setBuiltinEveryCompany(s: Session, reportId: string, on: boolean) {
+  const report = getReport(reportId);
+  if (!report || isMsId(reportId)) throw new AdminError("Unknown report");
+  if (on && report.status !== "live") throw new AdminError(`${report.name} is ${report.status}; only live reports can be given to every company`);
+  const changed = await store().orgs.setEveryCompany(reportId, on, s.userId);
+  if (changed) await logEvent(store(), { ...actor(s), orgId: null, reportId, action: "admin_audience_change", params: { everyCompany: on } });
+}
+
+/** Built-in report ids given to every company. */
+export const builtinEveryCompany = async () => new Set(await store().everyCompanyReports());
+
 export async function revokeReport(s: Session, orgId: string, reportId: string) {
   const before = await store().orgs.revokeAssignment(orgId, reportId, s.userId, new Date());
   if (!before) throw new AdminError("Not currently assigned");

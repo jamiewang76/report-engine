@@ -390,6 +390,12 @@ export function createPostgresStore(tx: Executor, opts: PostgresStoreOptions = {
     async updateAssignmentConfig(id, config) {
       await all(null, "update report_assignments set config = $2 where id = $1 and revoked_at is null", [id, param(config)]);
     },
+    async setEveryCompany(reportId, on, by) {
+      const rows = on
+        ? await all(null, "insert into every_company_reports (report_id, set_by) values ($1, $2) on conflict (report_id) do nothing returning report_id", [reportId, by])
+        : await all(null, "delete from every_company_reports where report_id = $1 returning report_id", [reportId]);
+      return rows.length > 0;
+    },
   };
 
   // ---------- report_templates (Report Builder) ----------
@@ -490,6 +496,9 @@ export function createPostgresStore(tx: Executor, opts: PostgresStoreOptions = {
       const rows = await all<{ id: number; org_id: string; report_id: string; config: Record<string, unknown> | null }>(orgId,
         "select id, org_id, report_id, config from report_assignments where org_id = $1 and revoked_at is null", [orgId]);
       return rows.map((r) => ({ id: r.id, orgId: r.org_id, reportId: r.report_id, config: r.config ?? {} }));
+    },
+    async everyCompanyReports() {
+      return (await all<{ report_id: string }>(null, "select report_id from every_company_reports")).map((r) => r.report_id);
     },
     async isListedSuperAdmin(userId) {
       return !!(await one(null, "select 1 from super_admins where user_id = $1", [userId]));

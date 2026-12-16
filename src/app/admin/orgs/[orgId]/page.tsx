@@ -1,7 +1,7 @@
 import { p } from "@/lib/basePath";
 import { notFound } from "next/navigation";
 import { requireSuperAdminPage } from "@/lib/admin/guard";
-import { orgDetail, userLabels } from "@/lib/admin/data";
+import { builtinEveryCompany, orgDetail, userLabels } from "@/lib/admin/data";
 import { resolveOrgForAdmin } from "@/lib/admin/orgLookup";
 import { REPORTS } from "@/lib/reports/registry";
 import { msId } from "@/lib/builder/msReports";
@@ -28,7 +28,9 @@ export default async function AdminOrgDetail({ params, searchParams }: {
   const active = new Map((d?.active ?? []).map((a) => [a.report_id, a]));
   const labels = await userLabels((d?.history ?? []).flatMap((a) => [a.assigned_by, a.revoked_by ?? ""]));
   const reportAction = (reportId: string) => p(`/api/admin/orgs/${encodeURIComponent(orgId)}/reports/${encodeURIComponent(reportId)}`);
-  const assignable = REPORTS.filter((r) => r.status === "live" && !active.has(r.id));
+  const everyone = await builtinEveryCompany();
+  const assignable = REPORTS.filter((r) => r.status === "live" && !active.has(r.id) && !everyone.has(r.id));
+  const builtinEveryone = REPORTS.filter((r) => r.status === "live" && !active.has(r.id) && everyone.has(r.id));
   const notYet = REPORTS.filter((r) => r.status === "draft");
   const assigned = REPORTS.filter((r) => active.has(r.id));
   // MeasureSquare reports (B6): those for selected companies are assigned here; those for every company need nothing.
@@ -79,8 +81,8 @@ export default async function AdminOrgDetail({ params, searchParams }: {
             </div>
           </form>
         )}
-        {msEveryone.length > 0 && (
-          <div style={{ ...muted, marginTop: 12 }}>Given to every company (no assignment needed): {msEveryone.map((m) => `${m.name}${m.status === "draft" ? " (draft)" : ""}`).join(", ")}</div>
+        {msEveryone.length + builtinEveryone.length > 0 && (
+          <div style={{ ...muted, marginTop: 12 }}>Given to every company (no assignment needed): {[...builtinEveryone.map((r) => r.name), ...msEveryone.map((m) => `${m.name}${m.status === "draft" ? " (draft)" : ""}`)].join(", ")}</div>
         )}
         {notYet.length > 0 && (
           <div style={{ ...muted, marginTop: 12 }}>Not assignable yet (draft): {notYet.map((r) => r.name).join(", ")}</div>

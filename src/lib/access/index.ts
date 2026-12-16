@@ -63,15 +63,16 @@ export async function checkReportAccess(store: AccessStore, s: Session | null, r
   }
   if (report.status !== "live") return forbidden;
   const a = (await store.activeAssignments(s.orgId)).find((x) => x.reportId === reportId && x.orgId === s.orgId);
-  if (!a) return forbidden;
-  const cfg = validateConfig(report.configSchema, a.config);
+  // Given to every company (0013): a company's own assignment (and its settings) wins, else default settings.
+  if (!a && !(await store.everyCompanyReports()).includes(reportId)) return forbidden;
+  const cfg = validateConfig(report.configSchema, a?.config ?? {});
   if (!cfg.ok) return { ok: false, status: 409, error: "This report's settings need attention. Contact your MeasureSquare account manager." };
-  return { ok: true, report, config: cfg.value, assignmentId: a.id };
+  return { ok: true, report, config: cfg.value, assignmentId: a?.id ?? null };
 }
 
-/** Live reports with an active assignment for the org, in catalog order. */
+/** Live reports with an active assignment for the org or given to every company, in catalog order. */
 export async function visibleReports(store: AccessStore, orgId: string): Promise<ReportModule[]> {
-  const assigned = new Set((await store.activeAssignments(orgId)).map((a) => a.reportId));
+  const assigned = new Set([...(await store.activeAssignments(orgId)).map((a) => a.reportId), ...(await store.everyCompanyReports())]);
   return REPORTS.filter((r) => r.status === "live" && assigned.has(r.id));
 }
 

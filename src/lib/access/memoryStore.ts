@@ -6,12 +6,16 @@ export function memoryStore() {
   const users = new Map<string, { email: string | null; name: string | null; first_seen_at: Date; last_seen_at: Date }>();
   const assignments: (ActiveAssignment & { revokedAt: Date | null })[] = [];
   const superAdmins = new Set<string>();
+  const everyCompany = new Set<string>();
   const events: (NewEvent & { createdAt: Date })[] = [];
   let nextId = 1;
 
   const store: AccessStore = {
     async activeAssignments(orgId) {
       return assignments.filter((a) => a.orgId === orgId && !a.revokedAt).map(({ revokedAt: _r, ...a }) => a);
+    },
+    async everyCompanyReports() {
+      return [...everyCompany];
     },
     async isListedSuperAdmin(userId) {
       return superAdmins.has(userId);
@@ -35,7 +39,7 @@ export function memoryStore() {
   };
 
   return {
-    store, orgs, users, events, superAdmins,
+    store, orgs, users, events, superAdmins, everyCompany,
     /** Org added from the admin console before anyone signed in. */
     addByAdmin(orgId: string, name: string) {
       orgs.set(orgId, { name, first_seen_at: null, last_seen_at: null });

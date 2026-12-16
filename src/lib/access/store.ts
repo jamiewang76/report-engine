@@ -5,6 +5,7 @@
 export type EventAction =
   | "view" | "export_xlsx" | "view_empty"
   | "admin_assign" | "admin_revoke" | "admin_config_change" | "admin_export_activity"
+  | "admin_audience_change" // built-in report given to every company / back to assigned only (0013)
   // Report Builder (Appwrite PostgreSQL only; db/appwrite/0009_report_templates.sql)
   | "template_create" | "template_update" | "template_delete" | "template_restore"
   | "builder_run" | "builder_export_xlsx" | "builder_export_csv"
@@ -25,6 +26,8 @@ export type ActiveAssignment = { id: number; orgId: string; reportId: string; co
 
 export interface AccessStore {
   activeAssignments(orgId: string): Promise<ActiveAssignment[]>;
+  /** Built-in report ids given to every company (db/appwrite/0013_every_company_reports.sql; none on Supabase). */
+  everyCompanyReports(): Promise<string[]>;
   isListedSuperAdmin(userId: string): Promise<boolean>;
   /** name null = keep the existing name (insert uses the org id as a placeholder). */
   upsertOrganization(orgId: string, name: string | null, now: Date): Promise<void>;

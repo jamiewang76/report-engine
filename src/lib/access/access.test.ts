@@ -44,6 +44,29 @@ describe("report assignment check", () => {
     if (r.ok) expect(r.config).toEqual({ priorityThreshold: 5000, includeDeposits: true });
   });
 
+  it("a live report given to every company: any org gets it with default settings, own assignment settings win", async () => {
+    const m = memoryStore();
+    m.everyCompany.add("ar-aging");
+    const r = await checkReportAccess(m.store, session(), "ar-aging");
+    expect(r).toMatchObject({ ok: true, assignmentId: null, config: { includeDeposits: true } });
+    expect((await visibleReports(m.store, "orgZ")).map((x) => x.id)).toContain("ar-aging");
+    expect(await orgHasActiveReports(m.store, "orgZ")).toBe(true);
+    m.assign("orgA", "ar-aging", { priorityThreshold: 5000 });
+    const own = await checkReportAccess(m.store, session(), "ar-aging");
+    expect(own.ok && own.config).toEqual({ priorityThreshold: 5000, includeDeposits: true });
+    m.everyCompany.delete("ar-aging");
+    expect(await checkReportAccess(m.store, session({ orgId: "orgB" }), "ar-aging")).toMatchObject({ ok: false, status: 403 });
+  });
+
+  it("every company never opens a draft or retired report to customers", async () => {
+    const m = memoryStore();
+    m.everyCompany.add("unbuilt-draft");
+    m.everyCompany.add("retired-ar");
+    expect(await checkReportAccess(m.store, session(), "unbuilt-draft")).toMatchObject({ ok: false, status: 403 });
+    expect(await checkReportAccess(m.store, session(), "retired-ar")).toMatchObject({ ok: false, status: 403 });
+    expect(await visibleReports(m.store, "orgA")).toEqual([]);
+  });
+
   it("401 when not signed in", async () => {
     const r = await checkReportAccess(memoryStore().store, null, "ar-aging");
     expect(r).toMatchObject({ ok: false, status: 401 });

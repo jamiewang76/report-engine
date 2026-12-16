@@ -241,4 +241,4 @@ Plus every **Job** field (listed under Jobs), shown as *Job: …*, from the job 
 
 *For MeasureSquare staff:* MeasureSquare reports are managed in **Admin → MeasureSquare reports**: build one with
 *+ New MeasureSquare report*, publish it, and give it to every company (customers see it under Ready-made reports) or
-assign it to companies on its card (they see it under Custom reports). Built-in reports are assigned there too. Admin → Report Builder shows each company's custom reports (read-only).
+assign it to companies on its card (they see it under Custom reports). Built-in reports are there too: assign them to companies, or give one to every company (it then shows under Ready-made reports, with default settings unless the company also has its own assignment). Admin → Report Builder shows each company's custom reports (read-only).
