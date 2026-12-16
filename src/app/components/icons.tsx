@@ -31,6 +31,8 @@ const PATHS = {
   calendar: "M4 6h16v14H4zM4 10h16M8 3v5M16 3v5",
   chevron: "M9 6l6 6-6 6",
   save: "M5 4h11l3 3v13H5zM8 4v5h7V4M8 20v-6h8v6",
+  expand: "M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5",
+  shrink: "M9 4v5H4M15 4v5h5M9 20v-5H4M15 20v-5h5",
 } as const;
 export type IconName = keyof typeof PATHS;
 

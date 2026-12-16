@@ -39,7 +39,8 @@ function RecordCell({ c, row }: { c: OutColumn; row: Row }) {
 export default function ResultView({ result: r, rowNoun = { one: "record", many: "records" }, maxHeight = 620, part = "all", chart, onMoveColumn }: {
   result: SlimResult;
   rowNoun?: { one: string; many: string };
-  maxHeight?: number;
+  /** Table height before it scrolls: px, or a CSS length (the Builder's full screen fits the window). */
+  maxHeight?: number | string;
   /** "summary": tiles + grouped table (records only inside groups); "records": just the matching records; "all": both. */
   part?: "all" | "summary" | "records";
   /** Shown between the total tiles and the table (the report's chart). */

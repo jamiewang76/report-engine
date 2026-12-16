@@ -141,6 +141,17 @@ export default function Builder({ catalog, initial, openStep, ms = false }: { ca
   const [tab, setTab] = useState<"preview" | "data">("preview");
   const [pickedDate, setPickedDate] = useState<string | null>(null); // the date field chosen while on All time
   const [preview, setPreview] = useState<Preview>({ state: "idle" });
+  // Full screen preview (Jamie, 2026-12-16): wide reports without page scrolling; the steps stay beside it (hideable).
+  const [full, setFull] = useState(false);
+  const [stepsOpen, setStepsOpen] = useState(true);
+  useEffect(() => {
+    if (!full) return;
+    const prev = document.body.style.overflow;
+    document.body.style.overflow = "hidden";
+    const onKey = (e: KeyboardEvent) => { if (e.key === "Escape") setFull(false); };
+    window.addEventListener("keydown", onKey);
+    return () => { document.body.style.overflow = prev; window.removeEventListener("keydown", onKey); };
+  }, [full]);
 
   const ds: CatalogDataset = catalog.datasets.find((d) => d.id === def.dataset) ?? firstDs;
   const byId = useMemo(() => new Map(ds.fields.map((f) => [f.id, f])), [ds]);
@@ -361,8 +372,13 @@ export default function Builder({ catalog, initial, openStep, ms = false }: { ca
         </div>
       )}
 
-      <div style={{ display: "flex", gap: 18, alignItems: "flex-start", flexWrap: "wrap" }}>
-        <div style={{ flex: "0 1 440px", minWidth: 320, ...card, padding: 6, display: "grid" }}>
+      <div role={full ? "dialog" : undefined} aria-modal={full || undefined} aria-label={full ? "Report preview, full screen" : undefined}
+        style={full
+          ? { position: "fixed", inset: 0, zIndex: 50, background: "#f2f4f7", padding: 12, display: "flex", gap: 12, alignItems: "stretch" }
+          : { display: "flex", gap: 18, alignItems: "flex-start", flexWrap: "wrap" }}>
+        {(!full || stepsOpen) && <div style={full
+          ? { flex: "0 0 380px", ...card, padding: 6, display: "grid", alignContent: "start", overflow: "auto" }
+          : { flex: "0 1 440px", minWidth: 320, ...card, padding: 6, display: "grid" }}>
           {STEPS.map((s, i) => {
             const on = step === s;
             return (
@@ -380,10 +396,15 @@ export default function Builder({ catalog, initial, openStep, ms = false }: { ca
               </section>
             );
           })}
-        </div>
+        </div>}
 
-        <div style={{ flex: "1 1 560px", minWidth: 0, ...card, padding: 0, display: "grid", gridTemplateColumns: "minmax(0, 1fr)", alignContent: "start" }}>
+        <div style={full
+          ? { flex: "1 1 0", minWidth: 0, ...card, padding: 0, display: "flex", flexDirection: "column", overflow: "hidden" }
+          : { flex: "1 1 560px", minWidth: 0, ...card, padding: 0, display: "grid", gridTemplateColumns: "minmax(0, 1fr)", alignContent: "start" }}>
           <div style={{ display: "flex", alignItems: "center", gap: 10, flexWrap: "wrap", padding: "10px 14px", borderBottom: "1px solid #eaecf0" }}>
+            {full && (
+              <button type="button" style={btn()} onClick={() => setStepsOpen(!stepsOpen)} aria-pressed={!stepsOpen}>{stepsOpen ? "Hide steps" : "Show steps"}</button>
+            )}
             {tabs ? (
               <div role="tablist" aria-label="Preview or data" style={{ display: "flex", background: "#f2f4f7", borderRadius: 10, padding: 3 }}>
                 {(["preview", "data"] as const).map((t) => (
@@ -412,9 +433,13 @@ export default function Builder({ catalog, initial, openStep, ms = false }: { ca
               <button type="button" disabled={preview.state === "loading"} style={bigBtn(preview.state === "idle" ? "primary" : "plain", preview.state === "loading")} onClick={() => runPreview()}>
                 {preview.state === "idle" ? "Preview" : "Update preview"}
               </button>
+              <button type="button" style={bigBtn("plain", false)} onClick={() => setFull(!full)}
+                title={full ? "Exit full screen (Esc)" : "Show the preview full screen; keep adjusting beside it"} aria-label={full ? "Exit full screen" : "Full screen"}>
+                <Icon name={full ? "shrink" : "expand"} size={16} />{full ? "Exit full screen" : "Full screen"}
+              </button>
             </span>
           </div>
-          <div style={{ padding: 14, display: "grid", gridTemplateColumns: "minmax(0, 1fr)", gap: 12, minWidth: 0 }}>
+          <div style={{ padding: 14, display: "grid", gridTemplateColumns: "minmax(0, 1fr)", gap: 12, minWidth: 0, alignContent: "start", ...(full ? { flex: 1, minHeight: 0, overflow: "auto" } : {}) }}>
             {preview.state === "idle" && (
               <div style={{ ...muted, textAlign: "center", padding: 40 }}>Choose what to report on, columns, filters and groupings, then click <b>Preview</b> to see the report.</div>
             )}
@@ -429,7 +454,9 @@ export default function Builder({ catalog, initial, openStep, ms = false }: { ca
             )}
             {ok && (
               <div style={{ opacity: stale ? 0.55 : 1, display: "grid", gridTemplateColumns: "minmax(0, 1fr)", gap: 12, minWidth: 0 }}>
-                {tabs && tab === "data" ? <ResultView result={ok} part="records" onMoveColumn={moveColumn} /> : <ResultView result={ok} part={tabs ? "summary" : "all"} chart={<Chart result={ok} chart={def.chart} />} onMoveColumn={moveColumn} />}
+                {tabs && tab === "data"
+                  ? <ResultView result={ok} part="records" onMoveColumn={moveColumn} maxHeight={full ? "calc(100vh - 150px)" : undefined} />
+                  : <ResultView result={ok} part={tabs ? "summary" : "all"} chart={<Chart result={ok} chart={def.chart} />} onMoveColumn={moveColumn} maxHeight={full ? "calc(100vh - 150px)" : undefined} />}
               </div>
             )}
             {ok && def.filters.some((f) => f.ask && f.value === undefined) && (
