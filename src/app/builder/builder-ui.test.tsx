@@ -367,3 +367,18 @@ describe("Sum, once per job in the builder", () => {
     expect(html("sum_per_job")).toContain("Sum, once per job");
   });
 });
+
+describe("Open as of in the builder", () => {
+  it("Won Date offers 'open as of' (Today or a date); other dates don't", async () => {
+    const cat = await catalog();
+    const def = (field: string, value?: unknown): Def => ({ schemaVersion: 1, dataset: "jobs", columns: [{ ref: "job" }], filters: [{ field, op: field === "won_date" ? "open_as_of" : "on", value }],
+      groupBy: [], values: [], rowFormulas: [], summaryFormulas: [], sort: [] });
+    const html = (d: Def) => render(<Builder catalog={cat} initial={{ id: "t", name: "x", description: "", visibility: "org", definition: d, canEdit: true }} openStep="filters" />);
+    const won = html(def("won_date", "today"));
+    expect(won).toContain('<option value="open_as_of" selected="">open as of</option>');
+    expect(won).toMatch(/aria-label="Open as of"/);
+    expect(won).toContain("won by then and not closed by then");
+    expect(html(def("won_date", "2026-06-30"))).toMatch(/type="date" aria-label="Open as of date"[^>]*value="2026-06-30"/);
+    expect(html(def("closed_date", "2026-06-30"))).not.toContain("open as of");
+  });
+});

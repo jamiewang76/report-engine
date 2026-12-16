@@ -13,7 +13,17 @@ export const LIMITS = { columns: 30, filters: 20, groupBy: 2, values: 20, formul
 
 export const TEXT_OPS = ["is", "is_not", "any_of", "none_of", "contains", "is_empty", "is_not_empty"] as const;
 export const NUMBER_OPS = ["eq", "ne", "gt", "gte", "lt", "lte", "between", "is_empty", "is_not_empty"] as const;
-export const DATE_OPS = ["on", "before", "after", "between", "preset", "is_empty", "is_not_empty"] as const;
+export const DATE_OPS = ["on", "before", "after", "between", "preset", "open_as_of", "is_empty", "is_not_empty"] as const;
+
+/**
+ * "Open as of": jobs won on or before the date and not closed by then (Closed Date empty or after it). Only on Won Date
+ * (Jobs) and Job: Won Date (other datasets); it also reads the job's Closed Date. Value: a date, or "today".
+ */
+export const OPEN_AS_OF_FIELDS = ["won_date", "job.won_date"];
+export const closedFieldFor = (wonField: string) => wonField.replace(/won_date$/, "closed_date");
+/** The conditions a field offers (its type's, minus "Open as of" except on Won Date). */
+export const opsFor = (f: { id: string; type: FieldType }): readonly string[] =>
+  f.type === "date" && !OPEN_AS_OF_FIELDS.includes(f.id) ? OPS_BY_TYPE.date.filter((o) => o !== "open_as_of") : OPS_BY_TYPE[f.type];
 export const BOOLEAN_OPS = ["is_true", "is_false"] as const;
 export const TAG_OPS = ["has_any", "has_all"] as const;
 export const DATE_PRESETS = [
@@ -29,7 +39,7 @@ export const OPS_BY_TYPE: Record<FieldType, readonly string[]> = {
 const ALL_OPS = [...new Set([...TEXT_OPS, ...NUMBER_OPS, ...DATE_OPS, ...BOOLEAN_OPS, ...TAG_OPS])] as [string, ...string[]];
 export const OP_LABEL: Record<string, string> = {
   is: "is", is_not: "is not", any_of: "is any of", none_of: "is not any of", contains: "contains", is_empty: "is empty", is_not_empty: "is not empty",
-  eq: "=", ne: "≠", gt: ">", gte: "≥", lt: "<", lte: "≤", between: "between", on: "on", before: "before", after: "after",
+  eq: "=", ne: "≠", gt: ">", gte: "≥", lt: "<", lte: "≤", between: "between", open_as_of: "open as of", on: "on", before: "before", after: "after",
   preset: "relative date", is_true: "is yes", is_false: "is no", has_any: "has any of", has_all: "has all of",
 };
 const TYPE_LABEL: Record<FieldType, string> = {
@@ -107,6 +117,7 @@ function badValue(type: FieldType, op: string, v: unknown): string | null {
         if (needsN) return Number.isInteger(p.n) && (p.n as number) >= 1 && (p.n as number) <= 3650 ? null : "needs a number of days (1–3650)";
         return p.n === undefined ? null : "takes no number of days";
       }
+      if (op === "open_as_of") return v === "today" || isDate(v) ? null : "needs a date (YYYY-MM-DD) or today";
       return isDate(v) ? null : "needs a date (YYYY-MM-DD)";
     case "tags":
       return isTextList(v, 50) ? null : "needs a list of 1–50 tags";
@@ -186,6 +197,10 @@ export function validateTemplate(input: unknown, customFields: readonly CustomFi
     if (!CAPABILITIES[f.type].filterable) { errors.push(`${where} (${name(f)}): this field can't be filtered`); return; }
     if (!OPS_BY_TYPE[f.type].includes(flt.op)) {
       errors.push(`${where} (${name(f)}): "${OP_LABEL[flt.op] ?? flt.op}" isn't available for ${TYPE_LABEL[f.type]}`);
+      return;
+    }
+    if (flt.op === "open_as_of" && !opsFor(f).includes("open_as_of")) {
+      errors.push(`${where} (${name(f)}): "Open as of" works on Won Date (it also uses Closed Date)`);
       return;
     }
     if (flt.ask && flt.value === undefined) return; // asked when running; no default

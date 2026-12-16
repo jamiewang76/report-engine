@@ -1,7 +1,7 @@
 "use client";
 import { Fragment, useEffect, useMemo, useRef, useState } from "react";
 import { p } from "@/lib/basePath";
-import { DATE_PRESETS, GROUP_BUCKETS, LIMITS, OP_LABEL, OPS_BY_TYPE, PIVOT_BUCKETS } from "@/lib/builder/template";
+import { DATE_PRESETS, GROUP_BUCKETS, LIMITS, OP_LABEL, opsFor, PIVOT_BUCKETS } from "@/lib/builder/template";
 import ResultView, { type SlimResult } from "./ResultView";
 import Chart from "./Chart";
 import { Icon, type IconName } from "../components/icons";
@@ -701,17 +701,18 @@ const NO_VALUE = new Set(["is_empty", "is_not_empty", "is_true", "is_false"]);
 function defaultValue(f: CatalogField | undefined, op: string): unknown {
   if (!f || NO_VALUE.has(op)) return undefined;
   if (f.type === "date" && op === "preset") return { preset: "this_month" };
+  if (f.type === "date" && op === "open_as_of") return "today";
   return undefined;
 }
 
 function FilterEditor({ f, fields, onChange, allowAsk }: { f: Filter; fields: CatalogField[]; onChange: (f: Filter) => void; allowAsk: boolean }) {
   const field = fields.find((x) => x.id === f.field);
-  const ops = field ? OPS_BY_TYPE[field.type] : [];
+  const ops = field ? opsFor(field) : [];
   return (
     <>
       <div style={{ display: "flex", gap: 6, flexWrap: "wrap" }}>
         <FieldSelect fields={fields} value={f.field} filter={(x) => x.filterable}
-          onChange={(id) => { const nf = fields.find((x) => x.id === id); const op = nf ? OPS_BY_TYPE[nf.type][0] : ""; onChange({ field: id, op, value: defaultValue(nf, op), ask: f.ask }); }} />
+          onChange={(id) => { const nf = fields.find((x) => x.id === id); const op = nf ? opsFor(nf)[0] : ""; onChange({ field: id, op, value: defaultValue(nf, op), ask: f.ask }); }} />
         {field && (
           <select aria-label="Condition" value={f.op} style={input} onChange={(e) => onChange({ ...f, op: e.target.value, value: defaultValue(field, e.target.value) })}>
             {ops.map((o) => <option key={o} value={o}>{OP_LABEL[o] ?? o}</option>)}
@@ -764,6 +765,22 @@ export function ValueInput({ field, op, value, onChange, optional }: { field: Ca
             {DATE_PRESETS.map((x) => <option key={x} value={x}>{PRESET_LABEL[x]}</option>)}
           </select>
           {needsN && <><input type="number" min={1} max={3650} style={{ ...input, width: 80 }} value={v.n ?? ""} onChange={(e) => onChange({ preset: v.preset, n: e.target.value ? Math.round(Number(e.target.value)) : undefined })} /><span style={muted}>days, incl. today</span></>}
+        </div>
+      );
+    }
+    if (op === "open_as_of") {
+      const mode = value === undefined ? "" : value === "today" ? "today" : "date";
+      const localToday = () => { const d = new Date(); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`; };
+      return (
+        <div style={{ display: "flex", gap: 6, alignItems: "center", flexWrap: "wrap" }}>
+          <select aria-label="Open as of" style={input} value={mode}
+            onChange={(e) => onChange(e.target.value === "today" ? "today" : e.target.value === "date" ? localToday() : undefined)}>
+            {(optional || mode === "") && <option value="">{optional ? "(All)" : "Choose…"}</option>}
+            <option value="today">Today</option>
+            <option value="date">A date…</option>
+          </select>
+          {mode === "date" && <input type="date" aria-label="Open as of date" style={{ ...input, width: 160 }} value={value as string} onChange={(e) => onChange(e.target.value || "today")} />}
+          <span style={muted}>won by then and not closed by then</span>
         </div>
       );
     }

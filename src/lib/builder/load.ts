@@ -2,7 +2,7 @@ import type { CacheCondition, CacheTable, Store } from "@/lib/store/types";
 import { columnsFor, DATASETS, datasetsOf, fieldMap, type CacheRow, type CombinedField, type DatasetId, type Field } from "./catalog";
 import { presetRange } from "./engine";
 import { parseFormula } from "./formula";
-import type { ActiveFilter, TemplateDefinition } from "./template";
+import { closedFieldFor, type ActiveFilter, type TemplateDefinition } from "./template";
 
 /**
  * Report Builder data loader: reads only what a template needs from the org's cache (store().cache(orgId), always
@@ -18,7 +18,7 @@ export function fieldsUsed(def: TemplateDefinition, fields: Field[]): Field[] {
   const byId = fieldMap(fields);
   const refs = new Set<string>([
     ...def.columns.map((c) => c.ref),
-    ...def.filters.map((f) => f.field),
+    ...def.filters.flatMap((f) => (f.op === "open_as_of" ? [f.field, closedFieldFor(f.field)] : [f.field])),
     ...def.groupBy.map((g) => g.field),
     ...(def.pivot ? [def.pivot.field] : []),
     ...def.values.flatMap((v) => [...(v.field ? [v.field] : []), ...(v.where ?? []).map((w) => w.field)]),
@@ -42,6 +42,7 @@ export function pushdown(filters: ActiveFilter[], fields: Field[], asOf: string)
       else if (f.op === "before") range = { to: addDays(f.value as string, -1) };
       else if (f.op === "after") range = { from: addDays(f.value as string, 1) };
       else if (f.op === "between") range = { from: (f.value as string[])[0], to: (f.value as string[])[1] };
+      else if (f.op === "open_as_of") range = { to: f.value === "today" ? asOf : (f.value as string) }; // won on or before; Closed Date checked by the engine
       else if (f.op === "preset") { const p = f.value as { preset: string; n?: number }; range = presetRange(p.preset, asOf, p.n ?? 0); }
       if (range?.from) out.push({ column, kind: "dateFrom", value: range.from });
       if (range?.to) out.push({ column, kind: "dateTo", value: range.to });

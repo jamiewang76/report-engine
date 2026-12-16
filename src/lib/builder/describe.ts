@@ -57,6 +57,8 @@ export function describeFilter(f: FilterLike, fields: Map<string, FieldInfo>): s
       const label = PRESET_LABEL[p.preset] ?? p.preset;
       return `${name}: ${p.n != null ? label.replace("N", String(p.n)) : label}`;
     }
+    case "open_as_of":
+      return `${name.startsWith("Job: ") ? "Job open" : "Open"} as of ${v === "today" ? "today" : shown(v, field)}`;
     case "between": {
       const [a, b] = Array.isArray(v) ? v : [];
       return `${name} between ${shown(a, field)} and ${shown(b, field)}`;

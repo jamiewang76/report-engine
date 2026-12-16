@@ -2,7 +2,7 @@ import { dateInTimeZone, isoDate, roundMoney, sumMoney } from "@/lib/reports/for
 import { sortRows } from "@/lib/reports/grouping";
 import { DATASETS, datasetsOf, fieldMap, readField, type CacheRow, type CombinedField, type DatasetId, type Field, type FieldContext } from "./catalog";
 import { evaluate, parseFormula, type Expr } from "./formula";
-import { resolveFilters, type ActiveFilter, type TemplateDefinition } from "./template";
+import { closedFieldFor, resolveFilters, type ActiveFilter, type TemplateDefinition } from "./template";
 
 /**
  * Report Builder query engine (B2). Pure: no network, no database, no clock. The caller loads the org's cache rows
@@ -335,7 +335,15 @@ export function runTemplate(input: EngineInput): EngineResult {
   const applied = resolved.filters;
   const active = applied;
   const pass = (rec: Rec, list: { field: string; op: string; value?: unknown }[]) =>
-    list.every((f) => matches(byId.get(f.field)!.type, f.op, get(rec, f.field), f.value, asOf));
+    list.every((f) => {
+      if (f.op === "open_as_of") {
+        // won on or before the date, and not closed by then (no Closed Date, or closed after it)
+        const d = f.value === "today" ? asOf : (f.value as string);
+        const won = get(rec, f.field) as string | null, closed = get(rec, closedFieldFor(f.field)) as string | null;
+        return won != null && won <= d && (closed == null || closed > d);
+      }
+      return matches(byId.get(f.field)!.type, f.op, get(rec, f.field), f.value, asOf);
+    });
 
   const recs: Rec[] = [];
   for (const row of rows) {
