@@ -2,8 +2,8 @@ import { redirect } from "next/navigation";
 import { getSession } from "@/lib/auth/session";
 import { getCatalog } from "@/lib/builder/service";
 import { store } from "@/lib/store";
-import { isSuperAdmin } from "@/lib/access";
 import AppHeader from "../components/AppHeader";
+import { isSuperAdminNow, preloadHeader } from "@/app/components/headerData";
 import Builder from "./Builder";
 import Unavailable from "./Unavailable";
 import type { Catalog } from "./ui";
@@ -17,8 +17,9 @@ export const dynamic = "force-dynamic";
 export default async function NewReportPage({ searchParams }: { searchParams: Promise<{ ms?: string }> }) {
   const s = await getSession();
   if (!s) redirect("/api/auth/login");
-  const ms = (await searchParams).ms === "1" && (await isSuperAdmin(store(), s));
-  const cat = await getCatalog({ store: store() }, s);
+  preloadHeader(s);
+  const [sp, cat] = await Promise.all([searchParams, getCatalog({ store: store() }, s)]);
+  const ms = sp.ms === "1" && (await isSuperAdminNow(s));
   return (
     <>
       <AppHeader session={s} active="builder" />

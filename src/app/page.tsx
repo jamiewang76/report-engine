@@ -2,11 +2,12 @@ import { p } from "@/lib/basePath";
 import { redirect } from "next/navigation";
 import { getSession } from "@/lib/auth/session";
 import { dataStatus } from "@/lib/orgs";
-import { builderEnabled, isSuperAdmin, logViewEmpty, visibleReports } from "@/lib/access";
+import { builderEnabled, logViewEmpty, visibleReports } from "@/lib/access";
 import { REPORTS } from "@/lib/reports/registry";
 import { store } from "@/lib/store";
 import { listMsReports, listStarters, listTemplates } from "@/lib/builder/service";
 import AppHeader from "./components/AppHeader";
+import { isSuperAdminNow, preloadHeader } from "./components/headerData";
 import RefreshPanel from "./components/RefreshPanel";
 import ReportLibrary from "./components/ReportLibrary";
 import { msId } from "@/lib/builder/msReports";
@@ -41,6 +42,7 @@ export default async function Home({ searchParams }: { searchParams: Promise<{ e
     );
   }
 
+  preloadHeader(s);
   const builder = builderEnabled();
   type Listed = Omit<HomeTemplate, "dataset"> & { definition: { dataset?: string } };
   const withDataset = (t: Listed): HomeTemplate => ({ ...t, dataset: t.definition?.dataset ?? "" });
@@ -51,7 +53,7 @@ export default async function Home({ searchParams }: { searchParams: Promise<{ e
     builder ? listTemplates({ store: store() }, s) : null,
     builder ? store().msReports.list() : [],
     store().everyCompanyReports(),
-    isSuperAdmin(store(), s),
+    isSuperAdminNow(s),
     dataStatus(s.orgId),
   ]);
   const starters = builder ? (listStarters(s) as unknown as Listed[]).map(withDataset) : [];

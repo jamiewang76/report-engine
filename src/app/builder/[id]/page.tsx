@@ -2,9 +2,9 @@ import { notFound, redirect } from "next/navigation";
 import { getSession } from "@/lib/auth/session";
 import { getCatalog, getTemplate } from "@/lib/builder/service";
 import { store } from "@/lib/store";
-import { isSuperAdmin } from "@/lib/access";
 import { isMsId } from "@/lib/builder/msReports";
 import AppHeader from "../../components/AppHeader";
+import { isSuperAdminNow, preloadHeader } from "@/app/components/headerData";
 import Builder, { type Def, type Initial } from "../Builder";
 import Unavailable from "../Unavailable";
 import type { Catalog } from "../ui";
@@ -19,9 +19,10 @@ export default async function EditReportPage({ params }: { params: Promise<{ id:
   const s = await getSession();
   if (!s) redirect("/api/auth/login");
   const { id } = await params;
+  preloadHeader(s);
   const deps = { store: store() };
   // At once: each is a database round trip (2026-12-16 speed-up).
-  const [cat, t, ms] = await Promise.all([getCatalog(deps, s), getTemplate(deps, s, id), isMsId(id) ? isSuperAdmin(deps.store, s) : false]);
+  const [cat, t, ms] = await Promise.all([getCatalog(deps, s), getTemplate(deps, s, id), isMsId(id) ? isSuperAdminNow(s) : false]);
   if (cat.status !== 200) return (<><AppHeader session={s} active="builder" /><main style={{ maxWidth: 880, margin: "32px auto", padding: "0 24px" }}><Unavailable /></main></>);
   if (t.status !== 200) notFound();
   const tpl = (t.body as { template: { id: string; name: string; description: string; visibility: "org" | "private"; definition: Def; canEdit: boolean; system: boolean } }).template;

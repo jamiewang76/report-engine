@@ -8,6 +8,7 @@ import { resortGroups } from "@/lib/reports/grouping";
 import { runReport } from "@/lib/reports/runner";
 import { detailsOf, detailSpecsOf } from "@/lib/reports/types";
 import AppHeader from "../../components/AppHeader";
+import { preloadHeader } from "../../components/headerData";
 import ReportView, { type ViewState } from "../components/ReportView";
 import { PreparingData, RefreshButton } from "../components/SyncControls";
 
@@ -20,8 +21,8 @@ const one = (v: string | string[] | undefined) => (Array.isArray(v) ? v[0] : v);
 export default async function ReportPage({ params, searchParams }: { params: Promise<{ report: string }>; searchParams: Promise<Search> }) {
   const s = await getSession();
   if (s && !s.homeOrgId) redirect("/api/auth/login");
-  const { report: reportId } = await params;
-  const sp = await searchParams;
+  if (s) preloadHeader(s);
+  const [{ report: reportId }, sp] = await Promise.all([params, searchParams]);
 
   const access = await checkReportAccess(store(), s, reportId);
   if (!access.ok) {

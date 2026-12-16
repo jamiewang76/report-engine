@@ -1,14 +1,13 @@
 import Link from "next/link";
 import { p } from "@/lib/basePath";
 import type { Session } from "@/lib/auth/session";
-import { listUserOrgs } from "@/lib/orgs";
-import { builderEnabled, isSuperAdmin } from "@/lib/access";
-import { store } from "@/lib/store";
+import { builderEnabled } from "@/lib/access";
+import { headerOrgs, isSuperAdminNow } from "./headerData";
 import UserMenu from "./UserMenu";
 
 /** Shared top bar: title, Admin link (live check; /admin re-checks server-side on every request), user/org menu. */
 export default async function AppHeader({ session: s, active }: { session: Session; active?: "reports" | "builder" | "admin" }) {
-  const [orgs, admin] = await Promise.all([listUserOrgs(s.userId, s.homeOrgId!), isSuperAdmin(store(), s)]);
+  const [orgs, admin] = await Promise.all([headerOrgs(s), isSuperAdminNow(s)]); // started early by the page (preloadHeader)
   const current = orgs.find((o) => o.id === s.orgId) ?? { id: s.orgId, name: s.orgName ?? "Current organization" };
   if (!orgs.some((o) => o.id === current.id)) orgs.unshift(current);
   const link = (on: boolean): React.CSSProperties => ({ fontSize: 14, color: on ? "#1a1a1a" : "#555", fontWeight: on ? 600 : 400, textDecoration: "none" });

@@ -3,9 +3,9 @@ import { getSession } from "@/lib/auth/session";
 import { getCatalog, getTemplate } from "@/lib/builder/service";
 import { DATASETS, type DatasetId } from "@/lib/builder/catalog";
 import { store } from "@/lib/store";
-import { isSuperAdmin } from "@/lib/access";
 import { isMsId } from "@/lib/builder/msReports";
 import AppHeader from "../../components/AppHeader";
+import { isSuperAdminNow, preloadHeader } from "@/app/components/headerData";
 import Unavailable from "../../builder/Unavailable";
 import type { Catalog } from "../../builder/ui";
 import RunReport, { type RunTemplate } from "../RunReport";
@@ -17,9 +17,10 @@ export default async function MyReportPage({ params }: { params: Promise<{ id: s
   const s = await getSession();
   if (!s) redirect("/api/auth/login");
   const { id } = await params;
+  preloadHeader(s);
   const deps = { store: store() };
   // At once: each is a database round trip (2026-12-16 speed-up).
-  const [cat, r, admin] = await Promise.all([getCatalog(deps, s), getTemplate(deps, s, id), isMsId(id) ? isSuperAdmin(deps.store, s) : false]);
+  const [cat, r, admin] = await Promise.all([getCatalog(deps, s), getTemplate(deps, s, id), isMsId(id) ? isSuperAdminNow(s) : false]);
   if (cat.status !== 200) return (<><AppHeader session={s} active="reports" /><main style={{ maxWidth: 880, margin: "32px auto", padding: "0 24px" }}><Unavailable /></main></>);
   if (r.status !== 200) notFound();
   const t = (r.body as { template: RunTemplate }).template;
