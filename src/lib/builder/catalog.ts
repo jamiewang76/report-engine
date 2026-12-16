@@ -246,7 +246,7 @@ const WO_FIELDS: Field[] = [
 // Bids, Quotes, Change Orders (B0): list summaries from the CRM, synced in full each night.
 const BID_FIELDS: Field[] = [
   col("number", "Bid", "text", { link: "bid" }),
-  col("title", "Title", "text"),
+  col("title", "Title", "text", { hidden: true }), // not shown to users in the CRM; kept only for reports that already use it
   col("status", "Status", "text"),
   col("account_name", "Company", "text"),
   col("contact_name", "Contact", "text"),
@@ -283,11 +283,12 @@ const QUOTE_FIELDS: Field[] = [
 ];
 
 const CO_FIELDS: Field[] = [
-  col("number", "Change Order", "text", { link: "change_order" }),
-  col("title", "Title", "text"),
+  col("number", "Change Order", "text", { link: "change_order", description: "As in the CRM: numbered per job (CO #1, CO #2…), with the title after it when there is one." }),
+  col("title", "Title", "text", { hidden: true }), // part of Number; kept only for reports that already use it
   col("status", "Status", "text"),
   col("co_date", "Date", "date"),
   col("account_name", "Company", "text"),
+  col("owner_name", "Owner", "text", { description: "Named from the company's jobs, bids and quotes (the CRM's change order list gives only the owner's id)." }),
   col("pre_tax_total", "Pre-Tax", "money"),
   col("amount", "Amount", "money", { description: "Change order total, including tax." }),
 ];

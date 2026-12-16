@@ -182,6 +182,7 @@ function matches(type: Field["type"], op: string, v: unknown, arg: unknown, asOf
   switch (type) {
     case "text": {
       if (op === "is_not") return v == null || lc(v) !== lc(arg);
+      if (op === "none_of") return v == null || !(arg as unknown[]).some((a) => lc(a) === lc(v)); // blanks are "not any of"
       if (v == null) return false;
       if (op === "is") return lc(v) === lc(arg);
       if (op === "any_of") return (arg as unknown[]).some((a) => lc(a) === lc(v));

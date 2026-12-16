@@ -185,9 +185,11 @@ export function quoteRow(q: Record<string, unknown>) {
 
 /** Change order list item (GET /api/ChangeOrders, ChangeOrderListDto) -> cache row. No job id: joined by job number. */
 export function changeOrderRow(c: Record<string, unknown>) {
+  // As the CRM shows it: numbered per job ("CO #1"), with the title after it when there is one ("CO #1 - Extra tile").
+  const n = str(c.jobSpecificNumber), title = str(c.title)?.trim();
   return {
     id: String(c.id),
-    number: str(c.number),
+    number: n && /^\d+$/.test(n) ? `CO #${n}${title ? ` - ${title}` : ""}` : str(c.number),
     title: str(c.title),
     status: str(c.status),
     co_date: str(c.date),
@@ -304,9 +306,29 @@ async function syncInvoices(crm: CrmClient, orgId: string, full = false) {
  */
 async function syncOrders(crm: CrmClient, orgId: string, path: string, table: CacheTable, toRow: (r: Record<string, unknown>) => Record<string, unknown>) {
   const list = await crm.all<Record<string, unknown>>(path, {});
-  await upsertAll(orgId, table, list.map(toRow));
+  let rows = list.map(toRow);
+  if (table === "change_orders") {
+    // The change order list gives only ownerId: name the owner from the company's cached jobs, bids and quotes.
+    const names = await ownerNames(orgId);
+    rows = rows.map((r, i) => ({ ...r, owner_name: names.get(String(list[i].ownerId ?? "")) ?? null }));
+  }
+  await upsertAll(orgId, table, rows);
   const removed = await pruneMissing(orgId, table, list.map((r) => String(r.id)));
   return { listed: list.length, removed };
+}
+
+/** ownerId → owner name, from the company's cached jobs, bids and quotes (synced before change orders). */
+async function ownerNames(orgId: string): Promise<Map<string, string>> {
+  const names = new Map<string, string>();
+  const cache = store().cache(orgId);
+  for (const t of ["deals", "bids", "quotes"] as CacheTable[]) {
+    const rows = await cache.selectAll<{ owner_name: string | null; raw: Record<string, unknown> | null }>(t, "owner_name, raw").catch(() => []);
+    for (const r of rows) {
+      const id = r.raw?.ownerId;
+      if (id != null && r.owner_name && !names.has(String(id))) names.set(String(id), r.owner_name);
+    }
+  }
+  return names;
 }
 
 /** List endpoint and row mapper per optional table (full list each sync; deleted records pruned). */

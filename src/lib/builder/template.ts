@@ -11,7 +11,7 @@ import { parseFormula } from "./formula";
 export const SCHEMA_VERSION = 1;
 export const LIMITS = { columns: 30, filters: 20, groupBy: 2, values: 20, formulas: 10, sort: 3, topN: 1000, whereFilters: 5 } as const;
 
-export const TEXT_OPS = ["is", "is_not", "any_of", "contains", "is_empty", "is_not_empty"] as const;
+export const TEXT_OPS = ["is", "is_not", "any_of", "none_of", "contains", "is_empty", "is_not_empty"] as const;
 export const NUMBER_OPS = ["eq", "ne", "gt", "gte", "lt", "lte", "between", "is_empty", "is_not_empty"] as const;
 export const DATE_OPS = ["on", "before", "after", "between", "preset", "is_empty", "is_not_empty"] as const;
 export const BOOLEAN_OPS = ["is_true", "is_false"] as const;
@@ -28,7 +28,7 @@ export const OPS_BY_TYPE: Record<FieldType, readonly string[]> = {
 };
 const ALL_OPS = [...new Set([...TEXT_OPS, ...NUMBER_OPS, ...DATE_OPS, ...BOOLEAN_OPS, ...TAG_OPS])] as [string, ...string[]];
 export const OP_LABEL: Record<string, string> = {
-  is: "is", is_not: "is not", any_of: "is any of", contains: "contains", is_empty: "is empty", is_not_empty: "is not empty",
+  is: "is", is_not: "is not", any_of: "is any of", none_of: "is not any of", contains: "contains", is_empty: "is empty", is_not_empty: "is not empty",
   eq: "=", ne: "≠", gt: ">", gte: "≥", lt: "<", lte: "≤", between: "between", on: "on", before: "before", after: "after",
   preset: "relative date", is_true: "is yes", is_false: "is no", has_any: "has any of", has_all: "has all of",
 };
@@ -93,7 +93,7 @@ function badValue(type: FieldType, op: string, v: unknown): string | null {
   if (op === "is_empty" || op === "is_not_empty" || op === "is_true" || op === "is_false") return v === undefined || v === null ? null : "takes no value";
   switch (type) {
     case "text":
-      if (op === "any_of") return isTextList(v, 100) ? null : "needs a list of 1–100 values";
+      if (op === "any_of" || op === "none_of") return isTextList(v, 100) ? null : "needs a list of 1–100 values";
       return isText(v) ? null : "needs a value (up to 200 characters)";
     case "number": case "money": case "percent":
       if (op === "between") return Array.isArray(v) && v.length === 2 && isNum(v[0]) && isNum(v[1]) && v[0] <= v[1] ? null : "needs two numbers, low to high";

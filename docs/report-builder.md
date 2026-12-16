@@ -26,7 +26,7 @@ Click **Build a report**. The steps are on the left; the preview on the right up
    pick something else). Adding or removing one of the group keeps your other steps; switching to something else
    clears them. See [Several documents in one report](#several-documents-in-one-report).
 2. **Columns**: the fields to show, in order (up to 30). Use ↑ ↓ to reorder; give a column its own heading if you like.
-3. **Filters**: which records to include (up to 20). For example *Status is any of Sent, Paid*, *Balance greater than 0*,
+3. **Filters**: which records to include (up to 20). For example *Status is any of Sent, Paid*, *Status is not any of Lost, Cancelled* (blanks count as “not any of”), *Balance greater than 0*,
    *Invoice Date this year*. Tick **Ask when running** to let whoever runs the report choose the value each time.
 4. **Group rows by**: up to two levels, e.g. Company, then Job. Dates can be grouped by day, week, month, quarter or year.
    Each group gets a subtotal and the report a grand total.
@@ -205,7 +205,6 @@ Plus every **Job** field (listed under Jobs), shown as *Job: …*, from the job 
 | Field | Type | Notes |
 |---|---|---|
 | Bid | Text | Links to the CRM record. |
-| Title | Text |  |
 | Status | Text |  |
 | Company | Text |  |
 | Contact | Text |  |
@@ -245,11 +244,11 @@ Plus every **Job** field (listed under Jobs), shown as *Job: …*, from the job 
 
 | Field | Type | Notes |
 |---|---|---|
-| Change Order | Text | Links to the CRM record. |
-| Title | Text |  |
+| Change Order | Text | As in the CRM: numbered per job (CO #1, CO #2…), with the title after it when there is one, e.g. “CO #2 - Extra tile”. Not unique across jobs, so show Job next to it. Links to the CRM record. |
 | Status | Text |  |
 | Date | Date |  |
 | Company | Text |  |
+| Owner | Text | The CRM’s change order list gives only the owner’s id; the name comes from the company’s jobs, bids and quotes (blank if the owner is on none of them). |
 | Pre-Tax | Money |  |
 | Amount | Money | Change order total, including tax. |
 | Job | Text | Job # and Job Name together, e.g. “1042 - Smith Kitchen”; just the name when the job has no number. Links to the CRM record. |

@@ -41,14 +41,14 @@ describe("several documents in one report", () => {
     expect(f.has("estimate_date") || f.has("co_date")).toBe(false); // absorbed into Date
     expect(f.get("materials")).toMatchObject({ partial: true });
     expect(Object.keys(f.get("materials")!.perDataset)).toEqual(["bids"]);
-    expect(f.get("owner_name")).toMatchObject({ partial: true }); // change orders have no owner
+    expect(f.get("contact_name")).toMatchObject({ partial: true }); // change orders have no contact
     expect(f.get("job.job")).toMatchObject({ partial: false });
     const o = new Map(combinedCatalogFor(["purchase_orders", "work_orders"]).map((x) => [x.id, x as CombinedField]));
     expect(o.get("vendor")).toMatchObject({ label: "Vendor / Installer", partial: false });
     expect(o.get("order_date")).toMatchObject({ label: "Date", partial: false });
     expect(o.get("type")).toMatchObject({ label: "WO Type", partial: true });
     // two documents only: Bids + Quotes share Estimate Date under the combined Date
-    expect(new Map(combinedCatalogFor(["bids", "quotes"]).map((x) => [x.id, x as CombinedField])).get("owner_name")).toMatchObject({ partial: false });
+    expect(new Map(combinedCatalogFor(["bids", "quotes"]).map((x) => [x.id, x as CombinedField])).get("contact_name")).toMatchObject({ partial: false });
   });
 
   it("any field can be a column; everything else only shared fields", () => {
@@ -57,7 +57,7 @@ describe("several documents in one report", () => {
     expect(ok.ok).toBe(true);
     for (const bad of [
       { filters: [{ field: "materials", op: "gt", value: 1 }] },
-      { groupBy: [{ field: "owner_name" }], values: [{ id: "n", agg: "count" }] },
+      { groupBy: [{ field: "contact_name" }], values: [{ id: "n", agg: "count" }] },
       { values: [{ id: "m", agg: "sum", field: "materials" }] },
       { values: [{ id: "n", agg: "count", where: [{ field: "materials", op: "gt", value: 1 }] }] },
       { rowFormulas: [{ id: "x", label: "X", expr: "materials * 2" }] },
@@ -113,5 +113,25 @@ describe("several documents in one report", () => {
     expect(JSON.stringify(cos.where)).toContain("co_date");
     expect(fieldsUsed(v.value, v.fields).map((f) => f.id).sort()).toEqual(["date", "materials", "number"]);
     expect(pushdown).toBeTypeOf("function");
+  });
+});
+
+describe("filters and fields (2026-12-16)", () => {
+  it("is not any of: leaves out the listed values (any case) and keeps blanks", () => {
+    const v = validateTemplate({ ...base, datasets: ["bids", "quotes", "change_orders"], columns: [{ ref: "number" }],
+      filters: [{ field: "status", op: "none_of", value: ["approved"] }] }, []);
+    if (!v.ok) throw new Error(v.errors.join("; "));
+    const rows = [...ROWS, { org_id: ORG, id: "q2", __ds: "quotes", number: "Q-2", status: null, amount: 5 }];
+    const r = runTemplate({ def: v.value, fields: v.fields, orgId: ORG, rows, jobs: JOBS, asOf: ASOF });
+    if (r.status !== "ok") throw new Error(r.status);
+    expect(r.preview.map((x) => x.number).sort()).toEqual(["Q-1", "Q-2"]);
+    expect(validateTemplate({ ...base, columns: [{ ref: "number" }], filters: [{ field: "status", op: "none_of", value: [] }] }, []).ok).toBe(false);
+  });
+  it("Title is no longer offered (not in the CRM's screens); Change Orders have an Owner shared with Bids and Quotes", () => {
+    const f = combinedCatalogFor(["bids", "quotes", "change_orders"]) as CombinedField[];
+    expect(f.find((x) => x.id === "title")).toBeUndefined();
+    expect(f.find((x) => x.id === "owner_name")).toMatchObject({ partial: false });
+    // a saved report that already shows Bid Title keeps working
+    expect(validateTemplate({ ...base, columns: [{ ref: "number" }, { ref: "title" }] }, []).ok).toBe(true);
   });
 });

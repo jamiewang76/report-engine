@@ -738,7 +738,7 @@ export function ValueInput({ field, op, value, onChange, optional }: { field: Ca
   const fromNum = (v: unknown) => (typeof v === "number" ? String(pct ? Math.round(v * 1e6) / 1e4 : v) : "");
   const ph = optional ? "(All)" : undefined;
 
-  if (t === "text" && op === "any_of") return <input style={input} placeholder={ph ?? "Values, separated by commas"} defaultValue={Array.isArray(value) ? value.join(", ") : ""} onChange={(e) => onChange(list(e.target.value))} />;
+  if (t === "text" && (op === "any_of" || op === "none_of")) return <input style={input} placeholder={ph ?? "Values, separated by commas"} defaultValue={Array.isArray(value) ? value.join(", ") : ""} onChange={(e) => onChange(list(e.target.value))} />;
   if (t === "tags") return <input style={input} placeholder={ph ?? "Tags, separated by commas"} defaultValue={Array.isArray(value) ? value.join(", ") : ""} onChange={(e) => onChange(list(e.target.value))} />;
   if (t === "text") return <input style={input} placeholder={ph ?? "Value"} value={typeof value === "string" ? value : ""} maxLength={200} onChange={(e) => onChange(e.target.value === "" ? undefined : e.target.value)} />;
   if (t === "number" || t === "money" || t === "percent") {
