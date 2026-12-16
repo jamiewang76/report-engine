@@ -233,6 +233,7 @@ export default function Builder({ catalog, initial, openStep, ms = false }: { ca
     // Same group (adding or removing a document): keep every choice the new selection still has.
     const dropped: string[] = [];
     const carry = (ref: string, sharedOnly: boolean): string | null => {
+      if (ref === "document" && next.length === 1) return null; // back to one document: nothing to tell apart
       if (def.rowFormulas.some((r) => r.id === ref) || def.values.some((v) => v.id === ref) || def.summaryFormulas.some((s) => s.id === ref)) return ref;
       const n = carryRef(ref, ds, cur, to, next);
       if (!n || (sharedOnly && n.partial)) { dropped.push(label(ref)); return null; }
@@ -255,6 +256,8 @@ export default function Builder({ catalog, initial, openStep, ms = false }: { ca
       sort: keep(def.sort, (s) => { const r = carry(s.ref, true); return r ? { ...s, ref: r } : null; }),
     };
     if (!moved.datasets) delete moved.datasets;
+    // From one document to several: show which document each row is, first.
+    if (cur.length === 1 && next.length > 1 && !moved.columns.some((c) => c.ref === "document")) moved.columns = [{ ref: "document" }, ...moved.columns].slice(0, LIMITS.columns);
     if (dropped.length && !window.confirm(`${to.label} don't all have ${[...new Set(dropped)].join(", ")}, so ${dropped.length === 1 ? "it's" : "they're"} removed from this report's settings. Continue?`)) return;
     setDef(moved);
     setDirty(true);
