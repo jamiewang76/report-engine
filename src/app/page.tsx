@@ -42,22 +42,29 @@ export default async function Home({ searchParams }: { searchParams: Promise<{ e
   }
 
   const builder = builderEnabled();
-  // Built-in reports: only live ones actively assigned to this org.
-  const reports = await visibleReports(store(), s.orgId);
   type Listed = Omit<HomeTemplate, "dataset"> & { definition: { dataset?: string } };
   const withDataset = (t: Listed): HomeTemplate => ({ ...t, dataset: t.definition?.dataset ?? "" });
+  // Every read at once (2026-12-16: one after another took ~3 s; each is a database round trip or three).
+  const [reports, msListed, mineListed, msAll, everyBuiltin, admin, status] = await Promise.all([
+    visibleReports(store(), s.orgId), // built-in reports: live ones assigned to this org or given to every company
+    builder ? listMsReports({ store: store() }, s) : [], // MeasureSquare reports given to this company (B6)
+    builder ? listTemplates({ store: store() }, s) : null,
+    builder ? store().msReports.list() : [],
+    store().everyCompanyReports(),
+    isSuperAdmin(store(), s),
+    dataStatus(s.orgId),
+  ]);
   const starters = builder ? (listStarters(s) as unknown as Listed[]).map(withDataset) : [];
-  // MeasureSquare reports given to this company (B6): read-only like the starters.
-  const msReports = builder ? ((await listMsReports({ store: store() }, s)) as unknown as Listed[]).map(withDataset) : [];
-  const mine: HomeTemplate[] = builder ? ((((await listTemplates({ store: store() }, s)).body as { templates?: Listed[] }).templates ?? []).map(withDataset)) : [];
+  const msReports = (msListed as unknown as Listed[]).map(withDataset);
+  const mine: HomeTemplate[] = (((mineListed?.body as { templates?: Listed[] } | undefined)?.templates) ?? []).map(withDataset);
   // Built-in reports: the one data set they report on (besides jobs), else a summary.
   const builtinKind = (tables: string[]) => { const t = tables.filter((x) => x !== "deals"); return kindOf(t.length === 1 ? t[0] : tables.length === 1 ? "jobs" : "summary"); };
   // Ready-made = reports every company gets (starters, MeasureSquare reports for every company). Reports MeasureSquare
   // made for this company (assigned built-in reports, MeasureSquare reports for selected companies) are listed under
   // Custom reports, marked Created by MeasureSquare (Jamie, 2026-12-15). Without the Builder there's one list.
   const forEveryone = new Set([
-    ...(builder ? await store().msReports.list() : []).filter((m) => m.audience === "all").map((m) => msId(m.id)),
-    ...(await store().everyCompanyReports()), // built-in reports given to every company (0013)
+    ...msAll.filter((m) => m.audience === "all").map((m) => msId(m.id)),
+    ...everyBuiltin, // built-in reports given to every company (0013)
   ]);
   const builtins: LibraryItem[] = reports.map((r) => ({ id: r.id, source: "builtin" as const, name: r.name, description: r.description, kind: builtinKind(r.dataSources?.tables ?? []) }));
   const msItems = msReports.map((t) => fromTemplate(t, "starter"));
@@ -70,8 +77,7 @@ export default async function Home({ searchParams }: { searchParams: Promise<{ e
   ];
   if (!reports.length && !builder) await logViewEmpty(store(), s);
   // Super Admins also see built drafts, to preview on the current org without assigning them.
-  const drafts = (await isSuperAdmin(store(), s)) ? REPORTS.filter((r) => r.status === "draft" && r.build) : [];
-  const status = reports.length || builder ? await dataStatus(s.orgId) : null;
+  const drafts = admin ? REPORTS.filter((r) => r.status === "draft" && r.build) : [];
 
   return (
     <>
@@ -101,7 +107,7 @@ export default async function Home({ searchParams }: { searchParams: Promise<{ e
                 </a>
               )}
             </div>
-            {status && <RefreshPanel status={status} />}
+            {(reports.length > 0 || builder) && <RefreshPanel status={status} />}
             <ReportLibrary readyMade={readyMade} forCompany={forCompany} custom={mine.map((t) => fromTemplate(t))} builder={builder} />
           </>
         )}

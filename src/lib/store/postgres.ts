@@ -528,10 +528,39 @@ export function createPostgresStore(tx: Executor, opts: PostgresStoreOptions = {
 // ---------- production instance (lazy: nothing connects until first use) ----------
 
 let exec: Executor | undefined;
-const instance = createPostgresStore((orgId, fn) => {
-  exec ??= poolExecutor(new pg.Pool({ ...pgConfig(process.env.DATABASE_URL), max: 5, idleTimeoutMillis: 10_000 }));
-  return exec(orgId, fn);
-});
+let pool: pg.Pool | undefined;
+const getExec = () => {
+  if (!exec) {
+    // Connections are kept 5 minutes when idle (was 10 s: a click after a short pause paid for a new TLS connection).
+    pool = new pg.Pool({ ...pgConfig(process.env.DATABASE_URL), max: 10, idleTimeoutMillis: 300_000 });
+    // An idle connection closed by the server/pooler must not crash the process; the pool drops it and reconnects.
+    pool.on("error", (e) => console.warn("[db] idle connection error:", e.message));
+    exec = poolExecutor(pool);
+  }
+  return exec;
+};
+const instance = createPostgresStore((orgId, fn) => getExec()(orgId, fn));
+
+/**
+ * Super Admin diagnostics (GET /api/admin/perf): what a database call costs from this server, in ms. Reads nothing
+ * but `select 1`. newConnection = TCP + TLS + login; roundTrip = one query on an open connection; transaction = one
+ * store call (begin + query + commit) on the warm pool.
+ */
+export async function dbProbe() {
+  const ms = (t: number) => Math.round(performance.now() - t);
+  let t = performance.now();
+  const c = new pg.Client(pgConfig(process.env.DATABASE_URL));
+  await c.connect();
+  const newConnection = ms(t);
+  const roundTrip: number[] = [];
+  for (let i = 0; i < 3; i++) { t = performance.now(); await c.query("select 1"); roundTrip.push(ms(t)); }
+  await c.end();
+  const transaction: number[] = [];
+  for (let i = 0; i < 3; i++) { t = performance.now(); await getExec()(null, (q) => q("select 1")); transaction.push(ms(t)); }
+  t = performance.now();
+  await Promise.all(Array.from({ length: 5 }, () => getExec()(null, (q) => q("select 1"))));
+  return { newConnection, roundTrip, transaction, fiveInParallel: ms(t), poolSize: pool?.totalCount ?? 0, poolIdle: pool?.idleCount ?? 0 };
+}
 
 export function postgresStore(): Store {
   return instance;

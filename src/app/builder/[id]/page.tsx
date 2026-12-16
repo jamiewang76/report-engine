@@ -20,12 +20,11 @@ export default async function EditReportPage({ params }: { params: Promise<{ id:
   if (!s) redirect("/api/auth/login");
   const { id } = await params;
   const deps = { store: store() };
-  const cat = await getCatalog(deps, s);
+  // At once: each is a database round trip (2026-12-16 speed-up).
+  const [cat, t, ms] = await Promise.all([getCatalog(deps, s), getTemplate(deps, s, id), isMsId(id) ? isSuperAdmin(deps.store, s) : false]);
   if (cat.status !== 200) return (<><AppHeader session={s} active="builder" /><main style={{ maxWidth: 880, margin: "32px auto", padding: "0 24px" }}><Unavailable /></main></>);
-  const t = await getTemplate(deps, s, id);
   if (t.status !== 200) notFound();
   const tpl = (t.body as { template: { id: string; name: string; description: string; visibility: "org" | "private"; definition: Def; canEdit: boolean; system: boolean } }).template;
-  const ms = isMsId(id) && (await isSuperAdmin(deps.store, s));
   const initial: Initial = { id: tpl.id, name: tpl.name, description: tpl.description, visibility: tpl.visibility, definition: tpl.definition, canEdit: ms || tpl.canEdit, system: tpl.system };
   return (
     <>

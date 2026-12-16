@@ -18,9 +18,9 @@ export default async function MyReportPage({ params }: { params: Promise<{ id: s
   if (!s) redirect("/api/auth/login");
   const { id } = await params;
   const deps = { store: store() };
-  const cat = await getCatalog(deps, s);
+  // At once: each is a database round trip (2026-12-16 speed-up).
+  const [cat, r, admin] = await Promise.all([getCatalog(deps, s), getTemplate(deps, s, id), isMsId(id) ? isSuperAdmin(deps.store, s) : false]);
   if (cat.status !== 200) return (<><AppHeader session={s} active="reports" /><main style={{ maxWidth: 880, margin: "32px auto", padding: "0 24px" }}><Unavailable /></main></>);
-  const r = await getTemplate(deps, s, id);
   if (r.status !== 200) notFound();
   const t = (r.body as { template: RunTemplate }).template;
   const ds = (cat.body as Catalog).datasets.find((d) => d.id === t.definition.dataset);
@@ -31,7 +31,7 @@ export default async function MyReportPage({ params }: { params: Promise<{ id: s
       <AppHeader session={s} active="reports" />
       <main style={{ maxWidth: 1400, margin: "24px auto", padding: "0 24px" }}>
         <RunReport
-          template={{ id: t.id, name: t.name, description: t.description, definition: t.definition, canEdit: t.canEdit, system: t.system, mine: t.mine, createdBy: t.createdBy, adminEdit: isMsId(id) && (await isSuperAdmin(deps.store, s)) }}
+          template={{ id: t.id, name: t.name, description: t.description, definition: t.definition, canEdit: t.canEdit, system: t.system, mine: t.mine, createdBy: t.createdBy, adminEdit: admin }}
           fields={ds?.fields ?? []}
           rowNoun={{ one: noun, many: meta?.label.toLowerCase() ?? "records" }}
         />
