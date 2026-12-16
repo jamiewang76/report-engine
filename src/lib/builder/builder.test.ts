@@ -291,7 +291,7 @@ describe("template validation: invalid definitions name the problem", () => {
       'Value "total": the id is used twice',
       'Calculated column "amount": this id is already a field name; pick another',
       'Calculated column "Broken": Formula ends too early',
-      'Calculated column "Text math": "Status" isn\'t a number, so it can\'t be used in a formula',
+      'Calculated column "Text math": "Status" isn\'t a number or a date, so it can\'t be used in a formula',
       'Calculated column "Forward ref": "d" isn\'t a field or an earlier calculated column',
       'Summary formula "Bad ref": "amount" isn\'t a value or an earlier summary formula',
     ]));

@@ -249,7 +249,7 @@ async function execute(d: Deps, s: Session, def: TemplateDefinition, params: Rec
 
   const t0 = performance.now();
   const data = await (d.load ?? loadTemplateData)(d.store, s.orgId, v.value, v.fields, filters.filters, asOf);
-  const result = runTemplate({ def: v.value, fields: v.fields, orgId: s.orgId, rows: data.rows, jobs: data.jobs, asOf, params });
+  const result = runTemplate({ def: v.value, fields: v.fields, orgId: s.orgId, rows: data.rows, jobs: data.jobs, asOf, timeZone, params });
   const [org, reporter] = await Promise.all([
     d.store.orgs.get(s.orgId).catch(() => null),
     s.name ? Promise.resolve(s.name) : d.store.orgs.userName(s.orgId, s.userId).catch(() => null),

@@ -941,10 +941,15 @@ function FormulaList({ title, help, list, refs, onChange, takenIds, fmt }: {
 }
 
 function CalculatedStep({ def, fields, update, takenIds }: { def: Def; fields: CatalogField[]; update: (p: Partial<Def>) => void; takenIds: () => Set<string> }) {
-  const numeric = fields.filter((f) => ["number", "money", "percent"].includes(f.type)).map((f) => ({ id: f.id, label: f.label }));
+  const numeric = fields.filter((f) => ["number", "money", "percent", "date"].includes(f.type)).map((f) => ({ id: f.id, label: f.label }));
   return (
     <>
       <div style={muted}>Use + − * / and parentheses. Click a name to insert it. Dividing by zero shows a blank.</div>
+      <div style={muted}>
+        Dates: <code>later − earlier</code> gives whole days (e.g. <code>bid_due_at - created_on</code>); <code>DAYS(later, earlier)</code> is the
+        same, and <code>TODAY()</code> is today, e.g. days since created: <code>TODAY() - created_on</code>. Use the Number format; a blank date
+        leaves the result blank.
+      </div>
       <FormulaList title="Calculated columns (per record)" help="e.g. Open = Total − Paid. Add it as a column, or sum it in Values." list={def.rowFormulas}
         refs={[...numeric, ...def.rowFormulas.map((r) => ({ id: r.id, label: r.label }))]} onChange={(rowFormulas) => update({ rowFormulas })} takenIds={takenIds} fmt="money" />
       <FormulaList title="Summary formulas (per group and total)" help="Built from your values, e.g. Margin % = Profit ÷ Pre-tax, or Open % = Open bids ÷ All bids. Weighted correctly at every level." list={def.summaryFormulas}

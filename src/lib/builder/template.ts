@@ -1,6 +1,6 @@
 import { z } from "zod";
 import { aggregatesFor, canGroup, canPivot, catalogForDef, combinable, CAPABILITIES, DATASETS, datasetsLabel, datasetsOf, DOCUMENT_NAME, fieldMap, type CombinedField, type CustomField, type DatasetId, type Field, type FieldType } from "./catalog";
-import { parseFormula } from "./formula";
+import { formulaType, parseFormula, usesFunctions } from "./formula";
 
 /**
  * Report Builder template definition, schemaVersion 1 (B1). Stored as JSON in report_templates.definition.
@@ -206,18 +206,26 @@ export function validateTemplate(input: unknown, customFields: readonly CustomFi
   // filters
   t.filters.forEach((flt, i) => checkFilter(flt, `Filter ${i + 1}`));
 
-  // row formulas: numeric fields and earlier row formulas
+  // row formulas: numeric and date fields, earlier row formulas; dates only as date - date (days) or DAYS()
   const rowIds = new Set<string>();
   const numeric = (f: Field | undefined) => !!f && (f.type === "number" || f.type === "money" || f.type === "percent");
   for (const rf of t.rowFormulas) {
     const p = parseFormula(rf.expr);
     if (!p.ok) { errors.push(`Calculated column "${rf.label}": ${p.error}`); continue; }
+    let refsOk = true;
     for (const r of p.refs) {
       if (rowIds.has(r)) continue;
       const f = byId.get(r);
-      if (f && (f as CombinedField).partial) { field(r, `Calculated column "${rf.label}"`); continue; }
-      if (!f) errors.push(`Calculated column "${rf.label}": "${r}" isn't a field or an earlier calculated column`);
-      else if (!numeric(f)) errors.push(`Calculated column "${rf.label}": ${name(f)} isn't a number, so it can't be used in a formula`);
+      if (f && (f as CombinedField).partial) { field(r, `Calculated column "${rf.label}"`); refsOk = false; continue; }
+      if (!f) { errors.push(`Calculated column "${rf.label}": "${r}" isn't a field or an earlier calculated column`); refsOk = false; }
+      else if (!numeric(f) && f.type !== "date") { errors.push(`Calculated column "${rf.label}": ${name(f)} isn't a number or a date, so it can't be used in a formula`); refsOk = false; }
+    }
+    if (refsOk) {
+      const ty = formulaType(p.expr, (id) => (byId.get(id)?.type === "date" && !rowIds.has(id) ? "date" : "number"));
+      if (!ty.ok) errors.push(`Calculated column "${rf.label}": ${ty.error}`);
+      else if (rf.format !== "number" && (usesFunctions(p.expr) || p.refs.some((r) => !rowIds.has(r) && byId.get(r)?.type === "date"))) {
+        errors.push(`Calculated column "${rf.label}": date math gives a number of days, so choose the Number format`);
+      }
     }
     rowIds.add(rf.id);
   }
@@ -252,6 +260,7 @@ export function validateTemplate(input: unknown, customFields: readonly CustomFi
   for (const sf of t.summaryFormulas) {
     const p = parseFormula(sf.expr);
     if (!p.ok) { errors.push(`Summary formula "${sf.label}": ${p.error}`); continue; }
+    if (usesFunctions(p.expr)) errors.push(`Summary formula "${sf.label}": DAYS and TODAY work in calculated columns (per record), not in summary formulas`);
     for (const r of p.refs) {
       if (!valueIds.has(r) && !summaryIds.has(r)) errors.push(`Summary formula "${sf.label}": "${r}" isn't a value or an earlier summary formula`);
     }
