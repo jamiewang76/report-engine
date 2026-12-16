@@ -1,5 +1,5 @@
 import type { CacheCondition, CacheTable, Store } from "@/lib/store/types";
-import { columnsFor, DATASETS, fieldMap, type CacheRow, type Field } from "./catalog";
+import { columnsFor, DATASETS, datasetsOf, fieldMap, type CacheRow, type CombinedField, type DatasetId, type Field } from "./catalog";
 import { presetRange } from "./engine";
 import { parseFormula } from "./formula";
 import type { ActiveFilter, TemplateDefinition } from "./template";
@@ -60,24 +60,36 @@ export type LoadedData = { rows: CacheRow[]; jobs: CacheRow[] };
 export async function loadTemplateData(
   store: Store, orgId: string, def: TemplateDefinition, fields: Field[], filters: ActiveFilter[], asOf: string,
 ): Promise<LoadedData> {
-  const ds = DATASETS[def.dataset];
-  if (!ds.synced) throw new Error(`${ds.label} aren't available yet`);
+  const docs = datasetsOf(def);
+  for (const d of docs) if (!DATASETS[d].synced) throw new Error(`${DATASETS[d].label} aren't available yet`);
   const used = fieldsUsed(def, fields);
-  const own = used.filter((f) => !f.id.startsWith("job."));
   const jobFields = used.filter((f) => f.id.startsWith("job."));
   const cache = store.cache(orgId);
+  const combined = docs.length > 1;
 
-  const ownCols = new Set(["org_id", ...columnsFor(own)]);
-  if (ds.jobLink) {
-    ownCols.add(ds.jobLink.dealIdColumn);
-    if (ds.jobLink.jobNumberColumn) ownCols.add(ds.jobLink.jobNumberColumn);
-  }
-  const rowsP = cache.selectWhere<CacheRow>(ds.table as CacheTable, [...ownCols].join(", "), pushdown(filters, fields, asOf));
+  /**
+   * One document's own fields, under the ids the report uses: itself, or (combined) each field's version on this
+   * document (renamed to the combined id, so filters push down the same way). Fields it doesn't have read as blank.
+   */
+  const ownFor = (d: DatasetId, list: Field[]): Field[] => !combined ? list
+    : list.flatMap((f) => { const x = (f as CombinedField).perDataset?.[d]; return x ? [{ ...x, id: f.id }] : []; });
+  const own = used.filter((f) => !f.id.startsWith("job."));
+  const reads = docs.map((d) => {
+    const ds = DATASETS[d];
+    const mine = ownFor(d, own);
+    const cols = new Set(["org_id", ...columnsFor(mine)]);
+    if (ds.jobLink) {
+      cols.add(ds.jobLink.dealIdColumn);
+      if (ds.jobLink.jobNumberColumn) cols.add(ds.jobLink.jobNumberColumn);
+    }
+    const p = cache.selectWhere<CacheRow>(ds.table as CacheTable, [...cols].join(", "), pushdown(filters, ownFor(d, fields), asOf));
+    return { d, mine, rows: combined ? p.then((rows) => rows.map((r) => ({ ...r, __ds: d }))) : p };
+  });
   // Job columns: those of `job.` fields, plus any the record's own computed fields read from its job
-  const ownJobCols = own.flatMap((f) => ("compute" in f.source && f.source.jobColumns) || []);
-  const jobsP = (jobFields.length || ownJobCols.length) && ds.jobLink
+  const ownJobCols = reads.flatMap((x) => x.mine.flatMap((f) => ("compute" in f.source && f.source.jobColumns) || []));
+  const jobsP = (jobFields.length || ownJobCols.length) && DATASETS[docs[0]].jobLink
     ? cache.selectAll<CacheRow>("deals", [...new Set(["org_id", "id", "job_number", ...columnsFor(jobFields), ...ownJobCols])].join(", "))
     : Promise.resolve([] as CacheRow[]);
-  const [rows, jobs] = await Promise.all([rowsP, jobsP]);
-  return { rows, jobs };
+  const [parts, jobs] = await Promise.all([Promise.all(reads.map((x) => x.rows)), jobsP]);
+  return { rows: parts.flat(), jobs };
 }

@@ -7,7 +7,7 @@ import { isMsId } from "@/lib/builder/msReports";
 import AppHeader from "../../components/AppHeader";
 import { isSuperAdminNow, preloadHeader } from "@/app/components/headerData";
 import Unavailable from "../../builder/Unavailable";
-import type { Catalog } from "../../builder/ui";
+import { selectedOf, viewOf, type Catalog } from "../../builder/ui";
 import RunReport, { type RunTemplate } from "../RunReport";
 
 export const dynamic = "force-dynamic";
@@ -24,9 +24,10 @@ export default async function MyReportPage({ params }: { params: Promise<{ id: s
   if (cat.status !== 200) return (<><AppHeader session={s} active="reports" /><main style={{ maxWidth: 880, margin: "32px auto", padding: "0 24px" }}><Unavailable /></main></>);
   if (r.status !== 200) notFound();
   const t = (r.body as { template: RunTemplate }).template;
-  const ds = (cat.body as Catalog).datasets.find((d) => d.id === t.definition.dataset);
-  const meta = DATASETS[t.definition.dataset as DatasetId];
-  const noun = meta?.rowNoun ?? "record";
+  const ds = viewOf(cat.body as Catalog, t.definition as { dataset: string; datasets?: string[] }); // one document, or several
+  const several = selectedOf(t.definition as { dataset: string; datasets?: string[] }).length > 1;
+  const meta = several ? null : DATASETS[t.definition.dataset as DatasetId];
+  const noun = several ? "record" : meta?.rowNoun ?? "record";
   return (
     <>
       <AppHeader session={s} active="reports" />
@@ -34,7 +35,7 @@ export default async function MyReportPage({ params }: { params: Promise<{ id: s
         <RunReport
           template={{ id: t.id, name: t.name, description: t.description, definition: t.definition, canEdit: t.canEdit, system: t.system, mine: t.mine, createdBy: t.createdBy, adminEdit: admin }}
           fields={ds?.fields ?? []}
-          rowNoun={{ one: noun, many: meta?.label.toLowerCase() ?? "records" }}
+          rowNoun={{ one: noun, many: several ? "records" : meta?.label.toLowerCase() ?? "records" }}
         />
       </main>
     </>

@@ -372,3 +372,107 @@ export function columnsFor(fields: Field[]): string[] {
   }
   return [...out];
 }
+
+// ---------- several documents in one report (2026-12-16) ----------
+//
+// Bids + Quotes + Change Orders, or Purchase Orders + Work Orders, can be reported on together. The combined catalog
+// offers every field of every chosen document (a cell is blank, shown "–", when that document doesn't have it);
+// fields only some of them have are `partial` and may be used only as columns (template.ts enforces it). Fields that
+// mean the same thing are matched: Bid/Quote/Change Order → Number, Estimate Date / CO date → Date, Vendor /
+// Installer. A Document field tells the rows apart. Rows carry `__ds` (their dataset), set by the loader.
+
+export const COMBINABLE: readonly (readonly DatasetId[])[] = [["bids", "quotes", "change_orders"], ["purchase_orders", "work_orders"]];
+
+/** One document's name, as the Document column shows it. */
+export const DOCUMENT_NAME: Record<DatasetId, string> = {
+  jobs: "Job", invoices: "Invoice", purchase_orders: "Purchase Order", work_orders: "Work Order", bids: "Bid", quotes: "Quote", change_orders: "Change Order",
+};
+
+/** Fields that mean the same thing under different ids: combined id → each document's own field id. */
+const ALIASES: { id: string; label: string; from: Partial<Record<DatasetId, string>>; description?: string }[] = [
+  { id: "date", label: "Date", from: { bids: "estimate_date", quotes: "estimate_date", change_orders: "co_date" },
+    description: "Estimate Date on bids and quotes; the change order's date on change orders." },
+  { id: "vendor", label: "Vendor / Installer", from: { purchase_orders: "vendor_name", work_orders: "contractor_name" },
+    description: "The PO's vendor, or the work order's installer / subcontractor." },
+];
+/** Labels when the documents name the same field differently. */
+const COMMON_LABEL: Record<string, string> = { number: "Number", order_date: "Date", type: "WO Type", amount: "Amount" };
+
+export type CombinedField = Field & {
+  /** Each chosen document's own field behind this one (absent: that document doesn't have it). */
+  perDataset: Partial<Record<DatasetId, Field>>;
+  /** Not on every chosen document: usable as a column only. */
+  partial: boolean;
+  /** Link to each row's own record (Bid, Quote…), not one fixed kind. */
+  rowLink?: boolean;
+};
+
+/** The chosen documents, if they can be combined (2 or more of one group, no repeats); else null. */
+export function combinable(ids: readonly string[]): DatasetId[] | null {
+  if (ids.length < 2 || new Set(ids).size !== ids.length) return null;
+  const group = COMBINABLE.find((g) => ids.every((id) => (g as readonly string[]).includes(id)));
+  return group ? group.filter((id) => ids.includes(id)) : null; // the group's order
+}
+
+/** "Bids, Quotes & Change Orders". */
+export const datasetsLabel = (ids: readonly DatasetId[]) => {
+  const l = ids.map((id) => DATASETS[id].label);
+  return l.length < 2 ? l.join("") : `${l.slice(0, -1).join(", ")} & ${l[l.length - 1]}`;
+};
+
+/** The catalog for several documents (see above), then every Job field (all of them have a job link). */
+export function combinedCatalogFor(ids: readonly DatasetId[], customFields: readonly CustomField[] = []): CombinedField[] {
+  const docs = combinable(ids);
+  if (!docs) throw new Error(`These can't be combined: ${ids.join(", ")}`);
+  const own = new Map(docs.map((d) => [d, fieldMap(DATASETS[d].fields)]));
+  const out: CombinedField[] = [];
+  const make = (id: string, label: string, per: Partial<Record<DatasetId, Field>>, extra: Partial<CombinedField> = {}): CombinedField => {
+    const first = Object.values(per)[0]!;
+    const links = new Set(Object.values(per).map((f) => f!.link).filter(Boolean));
+    return {
+      ...first, id, label, perDataset: per, partial: docs.some((d) => !per[d]),
+      source: { columns: [], compute: (r, ctx, job) => { const f = per[r.__ds as DatasetId]; return f ? readField(f, r, ctx, job) : null; } },
+      ...(links.size > 1 ? { rowLink: true } : {}),
+      ...extra,
+    };
+  };
+  out.push({
+    id: "document", label: "Document", type: "text", perDataset: {}, partial: false, order: docs.map((d) => DOCUMENT_NAME[d]),
+    source: { columns: [], compute: (r) => DOCUMENT_NAME[r.__ds as DatasetId] ?? null },
+    description: `Which kind of document each row is: ${docs.map((d) => DOCUMENT_NAME[d]).join(", ")}.`,
+  });
+  const absorbed = new Set<string>();
+  const aliases = ALIASES.filter((a) => docs.filter((d) => a.from[d]).length >= 2);
+  for (const a of aliases) for (const d of docs) if (a.from[d]) absorbed.add(`${d}:${a.from[d]}`);
+  const seen = new Set<string>();
+  for (const d of docs) {
+    for (const f of DATASETS[d].fields) {
+      if (absorbed.has(`${d}:${f.id}`)) {
+        const a = aliases.find((x) => x.from[d] === f.id)!;
+        if (seen.has(a.id)) continue;
+        seen.add(a.id);
+        const per = Object.fromEntries(docs.filter((x) => a.from[x]).map((x) => [x, own.get(x)!.get(a.from[x]!)!]));
+        out.push(make(a.id, a.label, per, a.description ? { description: a.description } : {}));
+        continue;
+      }
+      if (seen.has(f.id) || f.hidden) continue;
+      seen.add(f.id);
+      const per = Object.fromEntries(docs.filter((x) => own.get(x)!.has(f.id)).map((x) => [x, own.get(x)!.get(f.id)!]));
+      const labels = new Set(Object.values(per).map((x) => x!.label));
+      const desc = new Set(Object.values(per).map((x) => x!.description ?? ""));
+      out.push(make(f.id, labels.size > 1 ? COMMON_LABEL[f.id] ?? f.label : f.id === "type" ? COMMON_LABEL.type : f.label, per,
+        desc.size > 1 ? { description: f.id === "amount" ? "Document total, including tax." : undefined } : {}));
+    }
+  }
+  const jobs = catalogFor(docs[0], customFields).filter((f) => f.id.startsWith("job."));
+  return [...out, ...jobs.map((f) => ({ ...f, perDataset: {}, partial: false }))];
+}
+
+/** The fields a definition can use: one document's catalog, or the combined one. */
+export function catalogForDef(def: { dataset: DatasetId; datasets?: readonly DatasetId[] }, customFields: readonly CustomField[] = []): Field[] {
+  return def.datasets && def.datasets.length > 1 ? combinedCatalogFor(def.datasets, customFields) : catalogFor(def.dataset, customFields);
+}
+
+/** The documents a definition reports on. */
+export const datasetsOf = (def: { dataset: DatasetId; datasets?: readonly DatasetId[] }): DatasetId[] =>
+  def.datasets && def.datasets.length > 1 ? [...def.datasets] : [def.dataset];

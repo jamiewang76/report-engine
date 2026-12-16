@@ -7,7 +7,7 @@ import Chart from "./Chart";
 import { Icon, type IconName } from "../components/icons";
 import {
   AGG_LABEL, BUCKET_LABEL, btn, card, errorBox, FORMAT_LABEL, input, muted, noteBox, PRESET_LABEL,
-  type Catalog, type CatalogDataset, type CatalogField, moveItem } from "./ui";
+  type Catalog, type CatalogDataset, type CatalogField, carryRef, moveItem, selectedOf, viewOf } from "./ui";
 
 /**
  * The Report Builder (B4): Dataset → Columns → Filters → Rows → Split into columns by → Values → Calculated → Sort →
@@ -22,6 +22,8 @@ type Value = { id: string; agg: string; field?: string; where?: Filter[]; label?
 type Formula = { id: string; label: string; expr: string; format: string };
 export type Def = {
   schemaVersion: 1; dataset: string;
+  /** Several documents in one report (Bids/Quotes/Change Orders, or POs/WOs); `dataset` is the first. */
+  datasets?: string[];
   columns: { ref: string; label?: string }[];
   filters: Filter[];
   groupBy: { field: string; bucket?: string }[];
@@ -74,7 +76,7 @@ export function dateControl(def: Pick<Def, "dataset" | "filters">, ds: { fields:
   const fields = ds.fields.filter((f) => f.type === "date" && f.filterable);
   const isDate = (id: string) => fields.some((f) => f.id === id);
   const index = def.filters.findIndex((f) => isDate(f.field) && !f.ask && !!f.op);
-  const main = fields.find((f) => f.id === MAIN_DATE[def.dataset]) ?? fields[0];
+  const main = fields.find((f) => f.id === MAIN_DATE[def.dataset]) ?? fields.find((f) => f.id === "date" || f.id === "order_date") ?? fields[0]; // combined: Date
   if (index < 0) return { fields, index, field: main?.id ?? "", range: "all" };
   const f = def.filters[index];
   const v = f.value as { preset?: string; n?: number } | undefined;
@@ -90,8 +92,8 @@ export function withDateRange(def: Pick<Def, "filters">, index: number, field: s
   return { filters: index < 0 ? [f, ...def.filters] : def.filters.map((x, i) => (i === index ? f : x)) };
 }
 
-const emptyDef = (dataset: string, fields: CatalogField[]): Def => ({
-  schemaVersion: 1, dataset,
+const emptyDef = (dataset: string, fields: CatalogField[], datasets?: string[]): Def => ({
+  schemaVersion: 1, dataset, ...(datasets && datasets.length > 1 ? { datasets } : {}),
   columns: fields.filter((f) => !f.id.startsWith("job.") && !f.hidden).slice(0, 4).map((f) => ({ ref: f.id })),
   filters: [], groupBy: [], values: [], rowFormulas: [], summaryFormulas: [], sort: [],
 });
@@ -154,8 +156,11 @@ export default function Builder({ catalog, initial, openStep, ms = false }: { ca
     return () => { document.body.style.overflow = prev; window.removeEventListener("keydown", onKey); };
   }, [full]);
 
-  const ds: CatalogDataset = catalog.datasets.find((d) => d.id === def.dataset) ?? firstDs;
+  const ds: CatalogDataset = viewOf(catalog, def) ?? firstDs;
   const byId = useMemo(() => new Map(ds.fields.map((f) => [f.id, f])), [ds]);
+  // With several documents, only fields they all have can be filtered, grouped, totalled, calculated or sorted on.
+  const shared = useMemo(() => ds.fields.filter((f) => !f.partial), [ds]);
+  const sharedDs = useMemo(() => ({ ...ds, fields: shared }), [ds, shared]);
   const title = named ? meta.name : autoTitle(def, ds);
   const label = (id: string) => byId.get(id)?.label ?? def.rowFormulas.find((r) => r.id === id)?.label ?? def.values.find((v) => v.id === id)?.label ?? def.summaryFormulas.find((s) => s.id === id)?.label ?? id;
   const update = (patch: Partial<Def>) => { setDef((d) => ({ ...d, ...patch })); setDirty(true); setSaveMsg(null); };
@@ -207,14 +212,53 @@ export default function Builder({ catalog, initial, openStep, ms = false }: { ca
     return () => window.removeEventListener("beforeunload", h);
   }, [dirty]);
 
-  function chooseDataset(id: string) {
-    if (id === def.dataset) return;
-    const hasWork = def.filters.length || def.groupBy.length || def.values.length || def.rowFormulas.length || def.summaryFormulas.length;
-    if (hasWork && !window.confirm("Switching what you report on clears this report's columns, filters, groupings and values. Continue?")) return;
-    const next = catalog.datasets.find((d) => d.id === id)!;
-    setDef(emptyDef(id, next.fields));
+  /** What to report on: one document, or several of one group (choices carry over within the group). */
+  function chooseDatasets(ids: string[]) {
+    const group = (catalog.groups ?? []).find((g) => ids.every((x) => g.includes(x)));
+    const next = group ? group.filter((x) => ids.includes(x)) : ids.slice(0, 1); // the group's order
+    const cur = selectedOf(def);
+    if (!next.length || next.join() === cur.join()) return;
+    const nextDef = { dataset: next[0], datasets: next.length > 1 ? next : undefined };
+    const to = viewOf(catalog, nextDef);
+    if (!to) return;
+    const sameGroup = !!group && cur.every((x) => group.includes(x));
+    if (!sameGroup) {
+      const hasWork = def.filters.length || def.groupBy.length || def.values.length || def.rowFormulas.length || def.summaryFormulas.length;
+      if (hasWork && !window.confirm("Switching what you report on clears this report's columns, filters, groupings and values. Continue?")) return;
+      setDef(emptyDef(next[0], to.fields, nextDef.datasets));
+      setDirty(true);
+      setStep("columns");
+      return;
+    }
+    // Same group (adding or removing a document): keep every choice the new selection still has.
+    const dropped: string[] = [];
+    const carry = (ref: string, sharedOnly: boolean): string | null => {
+      if (def.rowFormulas.some((r) => r.id === ref) || def.values.some((v) => v.id === ref) || def.summaryFormulas.some((s) => s.id === ref)) return ref;
+      const n = carryRef(ref, ds, cur, to, next);
+      if (!n || (sharedOnly && n.partial)) { dropped.push(label(ref)); return null; }
+      return n.id;
+    };
+    const keep = <T,>(xs: T[], f: (x: T) => T | null) => xs.map(f).filter((x): x is T => x !== null);
+    const filt = (f: Filter): Filter | null => { const r = carry(f.field, true); return r ? { ...f, field: r } : null; };
+    const pivotRef = def.pivot ? carry(def.pivot.field, true) : null;
+    const moved: Def = {
+      ...def, dataset: next[0], datasets: nextDef.datasets,
+      columns: keep(def.columns, (c) => { const r = carry(c.ref, false); return r ? { ...c, ref: r } : null; }),
+      filters: keep(def.filters, filt),
+      groupBy: keep(def.groupBy, (g) => { const r = carry(g.field, true); return r ? { ...g, field: r } : null; }),
+      pivot: def.pivot && pivotRef ? { ...def.pivot, field: pivotRef } : undefined,
+      values: keep(def.values, (v) => {
+        const f = v.field ? carry(v.field, true) : undefined;
+        if (v.field && !f) return null;
+        return { ...v, field: f ?? undefined, where: v.where ? keep(v.where, filt) : undefined };
+      }),
+      sort: keep(def.sort, (s) => { const r = carry(s.ref, true); return r ? { ...s, ref: r } : null; }),
+    };
+    if (!moved.datasets) delete moved.datasets;
+    if (dropped.length && !window.confirm(`${to.label} don't all have ${[...new Set(dropped)].join(", ")}, so ${dropped.length === 1 ? "it's" : "they're"} removed from this report's settings. Continue?`)) return;
+    setDef(moved);
     setDirty(true);
-    setStep("columns");
+    setSaveMsg(null);
   }
 
   async function save(asNew: boolean) {
@@ -283,21 +327,21 @@ export default function Builder({ catalog, initial, openStep, ms = false }: { ca
 
   const editor = (s: Step) => {
     switch (s) {
-      case "dataset": return <DatasetStep catalog={catalog} value={def.dataset} onChange={chooseDataset} />;
+      case "dataset": return <DatasetStep catalog={catalog} value={selectedOf(def)} onChange={chooseDatasets} />;
       case "columns": return <ColumnsStep def={def} fields={ds.fields} label={label} update={update} />;
-      case "filters": return <FiltersStep def={def} fields={ds.fields} update={update} />;
-      case "rows": return <RowsStep def={def} fields={ds.fields} update={update} />;
-      case "pivot": return <PivotStep def={def} fields={ds.fields} update={update} takenIds={takenIds} />;
-      case "values": return <ValuesStep def={def} fields={ds.fields} update={update} takenIds={takenIds} />;
-      case "calculated": return <CalculatedStep def={def} fields={ds.fields} update={update} takenIds={takenIds} />;
-      case "sort": return <SortStep def={def} fields={ds.fields} label={label} update={update} />;
+      case "filters": return <FiltersStep def={def} fields={shared} update={update} />;
+      case "rows": return <RowsStep def={def} fields={shared} update={update} />;
+      case "pivot": return <PivotStep def={def} fields={shared} update={update} takenIds={takenIds} />;
+      case "values": return <ValuesStep def={def} fields={shared} update={update} takenIds={takenIds} />;
+      case "calculated": return <CalculatedStep def={def} fields={shared} update={update} takenIds={takenIds} />;
+      case "sort": return <SortStep def={def} fields={shared} label={label} update={update} />;
       case "chart": return <ChartStep def={def} update={update} />;
     }
   };
 
   const ok = preview.state === "ok" ? preview.result : null;
   const tabs = !!ok && ok.status === "ok" && (ok.groups.length > 0 || !!ok.pivot) && ok.columns.length > 0; // a summary and a records list
-  const control = dateControl(def, ds);
+  const control = dateControl(def, sharedDs);
   const dr = control.index < 0 && pickedDate && control.fields.some((x) => x.id === pickedDate) ? { ...control, field: pickedDate } : control;
   function setDates(field: string, range: string) {
     if (range === "all" && dr.index < 0) { setPickedDate(field); return; } // nothing to filter yet: remember the field
@@ -533,17 +577,48 @@ const Add = ({ onClick, children, disabled }: { onClick: () => void; children: R
   <div><button type="button" onClick={onClick} disabled={disabled} style={btn("plain", disabled)}>+ {children}</button></div>
 );
 
-function DatasetStep({ catalog, value, onChange }: { catalog: Catalog; value: string; onChange: (id: string) => void }) {
+/**
+ * What to report on. Bids, Quotes and Change Orders can be picked together, and so can Purchase Orders and Work
+ * Orders: with one of a group picked, the others of that group add to it and everything else is greyed out. Clicking
+ * the only one picked clears the choice (the report keeps it until something else is picked).
+ */
+function DatasetStep({ catalog, value, onChange }: { catalog: Catalog; value: string[]; onChange: (ids: string[]) => void }) {
+  const [cleared, setCleared] = useState(false);
+  const picked = cleared ? [] : value;
+  const group = (catalog.groups ?? []).find((g) => picked.length > 0 && picked.every((x) => g.includes(x)));
+  const label = (id: string) => catalog.datasets.find((d) => d.id === id)?.label ?? id;
+  const click = (id: string) => {
+    if (picked.includes(id)) {
+      if (picked.length === 1) { setCleared(true); return; }
+      onChange(picked.filter((x) => x !== id));
+    } else if (group?.includes(id)) onChange([...picked, id]);
+    else { setCleared(false); onChange([id]); }
+  };
   return (
     <>
       <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 8 }}>
-        {catalog.datasets.map((d) => (
-          <button key={d.id} type="button" disabled={!d.available} onClick={() => onChange(d.id)}
-            style={{ ...btn(d.id === value ? "primary" : "plain", !d.available), textAlign: "left", padding: "8px 12px", opacity: d.available ? 1 : 0.6 }}>
-            {d.label}{!d.available && <span style={{ fontSize: 11, display: "block" }}>Coming soon</span>}
-          </button>
-        ))}
+        {catalog.datasets.map((d) => {
+          const on = picked.includes(d.id);
+          const addable = !on && !!group?.includes(d.id);
+          const off = !d.available || (!!group && !group.includes(d.id));
+          return (
+            <button key={d.id} type="button" disabled={off} aria-pressed={on} onClick={() => click(d.id)}
+              title={addable ? `Add ${d.label} to this report` : on && picked.length > 1 ? `Remove ${d.label}` : undefined}
+              style={{ ...btn(on ? "primary" : "plain", off), textAlign: "left", padding: "8px 12px", opacity: off ? 0.45 : 1, display: "flex", justifyContent: "space-between", alignItems: "center", gap: 6 }}>
+              <span>{d.label}{!d.available && <span style={{ fontSize: 11, display: "block" }}>Coming soon</span>}</span>
+              {group && (on || addable) && <span aria-hidden style={{ fontSize: 15, lineHeight: 1 }}>{on ? "✓" : "+"}</span>}
+            </button>
+          );
+        })}
       </div>
+      {cleared && <div style={muted}>Pick what to report on.</div>}
+      {group && (
+        <div style={muted}>
+          {group.map(label).join(", ").replace(/, ([^,]*)$/, " and $1")} can be in one report: click + to add one. Columns can come from any of
+          them (blank where a document doesn&apos;t have it); filters, groupings, values and sorting use only the fields they all have.
+          To report on something else, unselect {picked.length > 1 ? "them" : label(picked[0])} first.
+        </div>
+      )}
       <div style={muted}>Every report can also use the fields of the job each record belongs to.</div>
       {catalog.comingSoon.length > 0 && <div style={muted}>Coming soon: {catalog.comingSoon.map((c, i) => <Fragment key={c.label}>{i > 0 && ", "}<span title={c.reason} style={{ borderBottom: "1px dotted #98a2b3" }}>{c.label}</span></Fragment>)}.</div>}
     </>
@@ -603,6 +678,7 @@ function ColumnsStep({ def, fields, label, update }: { def: Def; fields: Catalog
                 return (
                   <label key={f.id} style={{ display: "flex", gap: 8, alignItems: "center", padding: "4px 10px", fontSize: 13, cursor: on || !full ? "pointer" : "default", color: on || !full ? "#101828" : "#98a2b3" }}>
                     <input type="checkbox" checked={on} disabled={!on && full} onChange={() => toggle(f.id)} />{f.label}
+                    {f.partial && f.onlyOn && <span style={{ ...muted, fontSize: 12 }}>({f.onlyOn.join(", ")} only)</span>}
                   </label>
                 );
               })}
@@ -957,7 +1033,7 @@ type Meta = { id: string | null; name: string; description: string; visibility: 
 
 /** The title a report gets until the user types one: "{Record} Report", plus the date range when a date filter is set (e.g. "Job Report This Year"). */
 export function autoTitle(def: Pick<Def, "dataset" | "filters">, ds: { label: string; fields: CatalogField[] }): string {
-  const noun = ds.label.replace(/s$/, "");
+  const noun = ds.label.includes("&") ? ds.label : ds.label.replace(/s$/, ""); // several documents: "Bids & Quotes Report"
   const fmt = (d: string) => { const [y, m, dd] = d.split("-").map(Number); return y && m && dd ? `${["Jan","Feb","Mar","Apr","May","Jun","Jul","Aug","Sep","Oct","Nov","Dec"][m - 1]} ${dd}, ${y}` : d; };
   const cap = (x: string) => x.replace(/\b\w/g, (c) => c.toUpperCase());
   let when = "";

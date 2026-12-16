@@ -21,7 +21,10 @@ Your home page lists:
 Click **Build a report**. The steps are on the left; the preview on the right updates when you click **Preview**.
 
 1. **What to report on**: Jobs, Invoices, Purchase Orders, Work Orders, Bids, Quotes or Change Orders.
-   Changing this later clears the other steps.
+   Some can be combined in one report: **Bids, Quotes and Change Orders** (any two or all three), and **Purchase
+   Orders and Work Orders**. Pick one, then click **+** on another of its group; the rest are greyed out (unselect to
+   pick something else). Adding or removing one of the group keeps your other steps; switching to something else
+   clears them. See [Several documents in one report](#several-documents-in-one-report).
 2. **Columns**: the fields to show, in order (up to 30). Use ↑ ↓ to reorder; give a column its own heading if you like.
 3. **Filters**: which records to include (up to 20). For example *Status is any of Sent, Paid*, *Balance greater than 0*,
    *Invoice Date this year*. Tick **Ask when running** to let whoever runs the report choose the value each time.
@@ -34,6 +37,20 @@ Click **Build a report**. The steps are on the left; the preview on the right up
    calculated total), e.g. `contract_total - pre_tax_total`. Blanks count as 0; dividing by zero shows "–".
 8. **Sort and limit**: sort by up to three columns or values; optionally keep only the top N (up to 1,000).
 9. **Chart**: a bar or line chart of one or two values.
+
+### Several documents in one report
+
+- A **Document** field says what each row is (Bid, Quote, Change Order; Purchase Order, Work Order). Use it as a
+  column, filter on it, group by it or split into columns by it, e.g. totals of Bids vs Change Orders per owner.
+- **Columns** can come from any of the chosen documents. A row whose document doesn't have that field shows "–". The
+  column list says which documents have such a field, e.g. *Materials (Bids only)*.
+- **Filters, Group rows by, Split into columns, Values, Calculated and Sort** use only the fields every chosen
+  document has, so nothing is left out without you noticing.
+- Fields that mean the same thing are matched: **Number** (the Bid, Quote or Change Order number; it opens that
+  record in the CRM), **Date** (Estimate Date on bids and quotes, the change order's date), **Vendor / Installer**
+  (the PO's vendor, the work order's installer / subcontractor; give the column your own heading, e.g. Vendor).
+- Totals add up across the documents (e.g. Amount of bids plus change orders). Group or split by Document to see them
+  apart.
 
 The date control above the preview picks the date range quickly (This month, Last quarter, This year…); it's the same
 as a date filter.

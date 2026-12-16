@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { aggregatesFor, canGroup, canPivot, catalogFor, CAPABILITIES, DATASETS, fieldMap, type CustomField, type DatasetId, type Field, type FieldType } from "./catalog";
+import { aggregatesFor, canGroup, canPivot, catalogForDef, combinable, CAPABILITIES, DATASETS, datasetsLabel, datasetsOf, DOCUMENT_NAME, fieldMap, type CombinedField, type CustomField, type DatasetId, type Field, type FieldType } from "./catalog";
 import { parseFormula } from "./formula";
 
 /**
@@ -54,6 +54,8 @@ const filterShape = z.object({
 export const templateSchema = z.object({
   schemaVersion: z.literal(SCHEMA_VERSION),
   dataset: z.enum(Object.keys(DATASETS) as [DatasetId, ...DatasetId[]]),
+  /** Several documents in one report (Bids/Quotes/Change Orders, or POs/WOs); `dataset` is the first of them. */
+  datasets: z.array(z.enum(Object.keys(DATASETS) as [DatasetId, ...DatasetId[]])).min(2).max(3).optional(),
   columns: z.array(z.object({ ref: fieldRef, label: label.optional(), format: format.optional() }).strict()).max(LIMITS.columns).default([]),
   filters: z.array(filterShape).max(LIMITS.filters).default([]),
   groupBy: z.array(z.object({ field: fieldRef, bucket: z.enum(GROUP_BUCKETS).optional() }).strict()).max(LIMITS.groupBy).default([]),
@@ -154,14 +156,27 @@ export function validateTemplate(input: unknown, customFields: readonly CustomFi
     return { ok: false, errors: parsed.error.issues.map((i) => `${i.path.length ? `${i.path.join(".")}: ` : ""}${i.message}`) };
   }
   const t = parsed.data;
-  const fields = catalogFor(t.dataset, customFields);
+  if (t.datasets) {
+    const docs = combinable(t.datasets);
+    if (!docs) return { ok: false, errors: [`${t.datasets.map((d) => DATASETS[d].label).join(" and ")} can't be in one report (Bids, Quotes and Change Orders can; so can Purchase Orders and Work Orders)`] };
+    t.datasets = docs; // the group's order
+    t.dataset = docs[0];
+  }
+  const fields = catalogForDef(t, customFields);
   const byId = fieldMap(fields);
   const errors: string[] = [];
   const name = (f: Field) => `"${f.label}"`;
+  const reportsOn = datasetsLabel(datasetsOf(t));
 
-  const field = (ref: string, where: string): Field | null => {
+  /** shared: the field must be on every chosen document (everything but columns, when several are combined). */
+  const field = (ref: string, where: string, shared = true): Field | null => {
     const f = byId.get(ref);
-    if (!f) errors.push(`${where}: "${ref}" isn't a field of ${DATASETS[t.dataset].label}`);
+    if (!f) errors.push(`${where}: "${ref}" isn't a field of ${reportsOn}`);
+    else if (shared && (f as CombinedField).partial) {
+      const on = Object.keys((f as CombinedField).perDataset).map((d) => DOCUMENT_NAME[d as DatasetId] + "s").join(" and ");
+      errors.push(`${where}: ${name(f)} is only on ${on}; with several documents, only fields they all have can be used here (any field can be a column)`);
+      return null;
+    }
     return f ?? null;
   };
 
@@ -200,6 +215,7 @@ export function validateTemplate(input: unknown, customFields: readonly CustomFi
     for (const r of p.refs) {
       if (rowIds.has(r)) continue;
       const f = byId.get(r);
+      if (f && (f as CombinedField).partial) { field(r, `Calculated column "${rf.label}"`); continue; }
       if (!f) errors.push(`Calculated column "${rf.label}": "${r}" isn't a field or an earlier calculated column`);
       else if (!numeric(f)) errors.push(`Calculated column "${rf.label}": ${name(f)} isn't a number, so it can't be used in a formula`);
     }
@@ -207,7 +223,7 @@ export function validateTemplate(input: unknown, customFields: readonly CustomFi
   }
 
   // columns: fields or row formulas
-  t.columns.forEach((c, i) => { if (!rowIds.has(c.ref)) field(c.ref, `Column ${i + 1}`); });
+  t.columns.forEach((c, i) => { if (!rowIds.has(c.ref)) field(c.ref, `Column ${i + 1}`, false); });
   const dupCols = t.columns.map((c) => c.ref).filter((r, i, a) => a.indexOf(r) !== i);
   if (dupCols.length) errors.push(`Columns: ${[...new Set(dupCols)].map((r) => `"${byId.get(r)?.label ?? r}"`).join(", ")} added more than once`);
 
@@ -269,6 +285,7 @@ export function validateTemplate(input: unknown, customFields: readonly CustomFi
   // sort, top N, chart
   const sortable = new Set([...t.columns.map((c) => c.ref), ...valueIds, ...summaryIds, ...groupFields]);
   t.sort.forEach((s, i) => {
+    if ((byId.get(s.ref) as CombinedField | undefined)?.partial) { field(s.ref, `Sort ${i + 1}`); return; }
     if (!sortable.has(s.ref)) errors.push(`Sort ${i + 1}: "${byId.get(s.ref)?.label ?? s.ref}" isn't a column, value, summary formula or grouping in this report`);
   });
   if (t.topN && !t.sort.length) errors.push("Top N needs a sort (which rows are the top ones?)");

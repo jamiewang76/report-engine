@@ -31,7 +31,7 @@ function Val({ format, v, bold }: { format: string; v: unknown; bold?: boolean }
 }
 
 function RecordCell({ c, row }: { c: OutColumn; row: Row }) {
-  const url = recordUrl(c.link, row[`${c.ref}__id`], c.ref.startsWith("job.") ? null : row.__job);
+  const url = recordUrl((row[`${c.ref}__link`] as string | undefined) ?? c.link, row[`${c.ref}__id`], c.ref.startsWith("job.") ? null : row.__job); // __link: combined reports link each row to its own record
   if (!url) return <Val format={c.format} v={row[c.ref]} />;
   return <td style={td}><a href={url} target="_blank" rel="noopener noreferrer" style={{ ...wrap, color: "#1f4fd1" }}>{show(c.format, row[c.ref]).text}</a></td>;
 }

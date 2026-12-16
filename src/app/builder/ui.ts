@@ -10,9 +10,43 @@ export type CatalogField = {
   filterable: boolean; groupable: boolean; pivotable: boolean; aggregates: string[];
   /** Replaced by a combined field: shown only where a saved report already uses it. */
   hidden?: boolean;
+  /** Several documents: not on every one of them (columns only), and which ones have it ("Bids"). */
+  partial?: boolean;
+  onlyOn?: string[];
+  /** Several documents: each document's own field id behind this one (to carry choices over when documents change). */
+  from?: Record<string, string>;
 };
 export type CatalogDataset = { id: string; label: string; available: boolean; fields: CatalogField[] };
-export type Catalog = { datasets: CatalogDataset[]; comingSoon: { label: string; reason: string }[] };
+/** Several documents in one report: every allowed combination, with its fields. */
+export type CatalogCombo = { datasets: string[]; label: string; available: boolean; fields: CatalogField[] };
+export type Catalog = { datasets: CatalogDataset[]; combos?: CatalogCombo[]; groups?: string[][]; comingSoon: { label: string; reason: string }[] };
+
+/** The documents a definition reports on. */
+export const selectedOf = (def: { dataset: string; datasets?: string[] }) => (def.datasets && def.datasets.length > 1 ? def.datasets : [def.dataset]);
+
+/** The fields and name for what a definition reports on: one document, or a combination (as one CatalogDataset). */
+export function viewOf(catalog: Catalog, def: { dataset: string; datasets?: string[] }): CatalogDataset | null {
+  const ids = selectedOf(def);
+  if (ids.length === 1) return catalog.datasets.find((d) => d.id === ids[0]) ?? null;
+  const key = [...ids].sort().join("+");
+  const c = catalog.combos?.find((x) => [...x.datasets].sort().join("+") === key);
+  return c ? { id: c.datasets.join("+"), label: c.label, available: c.available, fields: c.fields } : null;
+}
+
+/**
+ * A field choice carried to other documents (Bids → Bids + Quotes, and back): the same field id, else the field that
+ * reads the same document field (Estimate Date ↔ Date). Null when the new choice doesn't have it.
+ */
+export function carryRef(ref: string, from: CatalogDataset, fromIds: string[], to: CatalogDataset, toIds: string[]): CatalogField | null {
+  const toById = new Map(to.fields.map((f) => [f.id, f]));
+  const pairs = (f: CatalogField, ids: string[]) => Object.entries(f.from ?? (ids.length === 1 ? { [ids[0]]: f.id } : {}));
+  const old = from.fields.find((f) => f.id === ref);
+  if (!old) return toById.get(ref) ?? null;
+  if (ref.startsWith("job.") || ref === "document") return toById.get(ref) ?? null;
+  const mine = pairs(old, fromIds);
+  const hit = to.fields.find((n) => pairs(n, toIds).some(([d, id]) => mine.some(([d2, id2]) => d === d2 && id === id2)));
+  return hit ?? (mine.length ? null : toById.get(ref) ?? null);
+}
 
 export const card: React.CSSProperties = { background: "#fff", border: "1px solid #e4e7ec", borderRadius: 12, padding: 16 };
 export const muted: React.CSSProperties = { color: "#667085", fontSize: 13 };

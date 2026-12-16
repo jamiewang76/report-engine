@@ -1,6 +1,6 @@
 import { bidUrl, changeOrderUrl, invoiceUrl, jobUrl, purchaseOrderUrl, quoteUrl, workOrderUrl } from "@/lib/reports/crmLinks";
 import { formatDate } from "@/lib/reports/format";
-import { DATASETS, type DatasetId } from "./catalog";
+import { DATASETS, datasetsLabel, type DatasetId } from "./catalog";
 
 /** What describing needs from a field (server catalog fields and the browser catalog both fit). */
 export type FieldInfo = { id: string; label: string; type: string; description?: string | null };
@@ -79,7 +79,7 @@ export function describeDefinition(def: TemplateDefinition, fields: Map<string, 
     if (v) return v.label ?? (v.agg === "count" && !v.field ? "Count" : `${AGG_LABEL[v.agg]} of ${label(v.field ?? "")}`);
     return def.summaryFormulas.find((x) => x.id === id)?.label ?? label(id);
   };
-  const lines: [string, string][] = [["Reports on", DATASETS[def.dataset as DatasetId]?.label ?? def.dataset]];
+  const lines: [string, string][] = [["Reports on", def.datasets?.length ? datasetsLabel(def.datasets) : DATASETS[def.dataset as DatasetId]?.label ?? def.dataset]];
   lines.push(["Columns", def.columns.length ? def.columns.map((c) => c.label ?? label(c.ref)).join(", ") : "None"]);
   lines.push(["Filters", def.filters.length ? def.filters.map((f) => describeFilter(f, fields) + (f.ask ? " (asked when running)" : "")).join("; ") : "None"]);
   if (def.groupBy.length) lines.push(["Grouped by", def.groupBy.map((g) => label(g.field) + (g.bucket ? ` by ${g.bucket}` : "")).join(" → ")]);

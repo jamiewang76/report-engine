@@ -99,7 +99,7 @@ function summaryBlock(ws: ExcelJS.Worksheet, r: Ok, noun: string, start: number)
 function recordCells(xr: ExcelJS.Row, cols: OutColumn[], rec: Record<string, unknown>, from: number) {
   cols.forEach((c, i) => {
     const v = typed(c.format, rec[c.ref]);
-    const url = c.link ? recordUrl(c.link, rec[`${c.ref}__id`], c.ref.startsWith("job.") ? null : rec.__job) : null;
+    const url = c.link ? recordUrl((rec[`${c.ref}__link`] as string | undefined) ?? c.link, rec[`${c.ref}__id`], c.ref.startsWith("job.") ? null : rec.__job) : null;
     const cell = xr.getCell(from + i);
     if (url && v != null) { cell.value = { text: String(v), hyperlink: url }; cell.font = { color: { argb: "FF1F4FD1" }, underline: true }; }
     else cell.value = v;

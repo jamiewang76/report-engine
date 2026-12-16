@@ -3,7 +3,7 @@ import type { Session } from "@/lib/auth/session";
 import type { EventAction } from "@/lib/access/store";
 import type { Store, TemplateRow, TemplateVisibility } from "@/lib/store/types";
 import { canEdit } from "./access";
-import { COMING_SOON, DATASETS, CAPABILITIES, canGroup, canPivot, catalogFor, type CustomField, type DatasetId } from "./catalog";
+import { COMBINABLE, COMING_SOON, DATASETS, CAPABILITIES, canGroup, canPivot, catalogFor, combinedCatalogFor, datasetsLabel, datasetsOf, DOCUMENT_NAME, type CombinedField, type CustomField, type DatasetId, type Field } from "./catalog";
 import { runTemplate, type EngineResult } from "./engine";
 import { loadTemplateData, type LoadedData } from "./load";
 import { resolveFilters, SCHEMA_VERSION, validateTemplate, type TemplateDefinition } from "./template";
@@ -109,14 +109,24 @@ async function checkInput(d: Deps, s: Session, input: TemplateInput, partial: bo
 export async function getCatalog(d: Deps, s: Session | null): Promise<Reply> {
   const g = gate(d, s); if (g) return g;
   const custom = await customFieldsFor(d, s!.orgId);
-  const datasets = Object.values(DATASETS).map((ds) => ({
-    id: ds.id, label: ds.label, available: ds.synced,
-    fields: catalogFor(ds.id, custom).map((f) => ({
+  const pub = (f: Field) => {
+    const c = f as CombinedField;
+    return {
       id: f.id, label: f.label, type: f.type, description: f.description ?? null, link: f.link ?? null, hidden: !!f.hidden,
       filterable: CAPABILITIES[f.type].filterable, groupable: canGroup(f), pivotable: canPivot(f), aggregates: CAPABILITIES[f.type].aggregates,
-    })),
-  }));
-  return { status: 200, body: { datasets, comingSoon: COMING_SOON } };
+      // several documents: fields only some have (columns only), and each document's own field id (to carry choices over)
+      ...(c.perDataset ? { partial: c.partial, onlyOn: c.partial ? Object.keys(c.perDataset).map((d) => DOCUMENT_NAME[d as DatasetId] + "s") : undefined,
+        from: Object.fromEntries(Object.entries(c.perDataset).map(([d, x]) => [d, x!.id])) } : {}),
+    };
+  };
+  const datasets = Object.values(DATASETS).map((ds) => ({ id: ds.id, label: ds.label, available: ds.synced, fields: catalogFor(ds.id, custom).map(pub) }));
+  // Every combination of 2+ documents of one group (Bids/Quotes/Change Orders: 4; POs/WOs: 1).
+  const combos = COMBINABLE.flatMap((g) => {
+    const subsets: DatasetId[][] = [];
+    for (let mask = 1; mask < 1 << g.length; mask++) { const s = g.filter((_, i) => mask & (1 << i)); if (s.length > 1) subsets.push(s); }
+    return subsets.map((s) => ({ datasets: s, label: datasetsLabel(s), available: s.every((d) => DATASETS[d].synced), fields: combinedCatalogFor(s, custom).map(pub) }));
+  });
+  return { status: 200, body: { datasets, combos, groups: COMBINABLE, comingSoon: COMING_SOON } };
 }
 
 // ---------- templates ----------
@@ -224,7 +234,8 @@ async function execute(d: Deps, s: Session, def: TemplateDefinition, params: Rec
   if (!v.ok) return { status: 400, body: { error: "The report has problems", errors: v.errors } };
   const filters = resolveFilters(v.value, v.fields, params);
   if (!filters.ok) return { status: 400, body: { error: "Check the values you entered", errors: filters.errors } };
-  if (!DATASETS[v.value.dataset as DatasetId].synced) return { status: 409, body: { error: `${DATASETS[v.value.dataset].label} aren't available yet.` } };
+  const notYet = datasetsOf(v.value).find((x) => !DATASETS[x].synced);
+  if (notYet) return { status: 409, body: { error: `${DATASETS[notYet].label} aren't available yet.` } };
 
   const at = now(d);
   const timeZone = s.timeZone ?? DEFAULT_TIME_ZONE;
@@ -311,7 +322,7 @@ async function renderXlsx(d: Deps, s: Session, t: Source, p: Record<string, unkn
   if (out.result.status !== "ok") return err(409, out.result.message) as Reply<{ error: string }>;
   const v = validateTemplate(t.definition, await customFieldsFor(d, s.orgId)); // defaults filled in (starters and older saves may omit empty lists)
   if (!v.ok) return err(400, "The report has problems") as Reply<{ error: string }>;
-  const buf = await builderWorkbook({ header: out.header, result: out.result, def: v.value, fields: fieldMap(v.fields), rowNoun: DATASETS[v.value.dataset as DatasetId].label.toLowerCase() });
+  const buf = await builderWorkbook({ header: out.header, result: out.result, def: v.value, fields: fieldMap(v.fields), rowNoun: datasetsLabel(datasetsOf(v.value)).toLowerCase() });
   await log(d, s, "builder_export_xlsx", t, { params: p }, out.result.rowCount);
   return { status: 200, body: buf, filename: builderFileName(t.name, out.header.company, out.header.reportDate, "xlsx") };
 }

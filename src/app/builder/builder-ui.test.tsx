@@ -6,7 +6,7 @@ import type { ReactElement } from "react";
 import { validateTemplate } from "@/lib/builder/template";
 import Builder, { autoTitle, choosePivot, dateControl, forPreview, sortKind, STEPS, withDateRange, type Def } from "./Builder";
 import ResultView from "./ResultView";
-import { moveItem, type Catalog } from "./ui";
+import { carryRef, moveItem, viewOf, type Catalog } from "./ui";
 import { runTemplate } from "@/lib/builder/engine";
 import { catalogFor } from "@/lib/builder/catalog";
 
@@ -58,7 +58,7 @@ describe("builder UI", () => {
     for (const l of ["Jobs", "Invoices", "Purchase Orders", "Work Orders", "Bids", "Quotes", "Change Orders"]) expect(html).toContain(`>${l}<`);
     expect(html).not.toMatch(/disabled=""[^>]*>(Bids|Quotes|Change Orders)</);
     const off = { ...cat, datasets: cat.datasets.map((d) => (d.id === "bids" ? { ...d, available: false } : d)) };
-    expect(render(<Builder catalog={off} initial={null} openStep="dataset" />)).toMatch(/disabled=""[^>]*>Bids<span[^>]*>Coming soon/);
+    expect(render(<Builder catalog={off} initial={null} openStep="dataset" />)).toMatch(/disabled=""[^>]*><span>Bids<span[^>]*>Coming soon/);
   });
 
   it("the full example definition is valid, and so is the preview payload of a half-edited one", () => {
@@ -309,5 +309,44 @@ describe("moveItem (drag and drop of columns)", () => {
     expect(moveItem(xs, 0, 5)).toEqual(xs);
     expect(moveItem(xs, 0, 1)).not.toBe(xs);
     expect(xs).toEqual(["a", "b"]);
+  });
+});
+
+describe("several documents in one report", () => {
+  const BQ: Def = {
+    schemaVersion: 1, dataset: "bids", datasets: ["bids", "quotes"],
+    columns: [{ ref: "document" }, { ref: "number" }, { ref: "materials" }], filters: [], groupBy: [{ field: "document" }],
+    values: [{ id: "total", agg: "sum", field: "amount" }], rowFormulas: [], summaryFormulas: [], sort: [],
+  };
+
+  it("the catalog offers each combination; partial fields say which documents have them", async () => {
+    const cat = await catalog();
+    expect(cat.combos!.map((c) => c.label)).toEqual(expect.arrayContaining(["Bids, Quotes & Change Orders", "Bids & Quotes", "Purchase Orders & Work Orders"]));
+    const v = viewOf(cat, { dataset: "bids", datasets: ["quotes", "bids"] })!;
+    expect(v.label).toBe("Bids & Quotes");
+    expect(v.fields.find((f) => f.id === "materials")).toMatchObject({ partial: true, onlyOn: ["Bids"] });
+  });
+
+  it("picker: the group's documents add (+), everything else is greyed out; columns note which documents have a field", async () => {
+    const cat = await catalog();
+    const html = render(<Builder catalog={cat} initial={{ id: "t", name: "x", description: "", visibility: "org", definition: BQ, canEdit: true }} openStep="dataset" />);
+    expect(html).toMatch(/disabled=""[^>]*>(<span>)?Jobs/);
+    expect(html).toMatch(/disabled=""[^>]*>(<span>)?Invoices/);
+    expect(html).toMatch(/disabled=""[^>]*>(<span>)?Purchase Orders/);
+    expect(html).toMatch(/aria-pressed="false"[^>]*title="Add Change Orders to this report"/);
+    expect(html).toContain("Bids &amp; Quotes Report"); // automatic title
+    const cols = render(<Builder catalog={cat} initial={{ id: "t", name: "x", description: "", visibility: "org", definition: BQ, canEdit: true }} openStep="columns" />);
+    expect(cols).toContain("(Bids only)");
+  });
+
+  it("carrying choices between selections: Estimate Date ↔ Date, missing fields dropped", async () => {
+    const cat = await catalog();
+    const bids = viewOf(cat, { dataset: "bids" })!, bq = viewOf(cat, { dataset: "bids", datasets: ["bids", "quotes"] })!;
+    const bqc = viewOf(cat, { dataset: "bids", datasets: ["bids", "quotes", "change_orders"] })!;
+    expect(carryRef("estimate_date", bids, ["bids"], bqc, ["bids", "quotes", "change_orders"])?.id).toBe("date");
+    expect(carryRef("date", bqc, ["bids", "quotes", "change_orders"], bids, ["bids"])?.id).toBe("estimate_date");
+    expect(carryRef("materials", bids, ["bids"], bq, ["bids", "quotes"])).toMatchObject({ id: "materials", partial: true });
+    expect(carryRef("materials", bq, ["bids", "quotes"], viewOf(cat, { dataset: "quotes" })!, ["quotes"])).toBeNull();
+    expect(carryRef("job.owner_name", bids, ["bids"], bq, ["bids", "quotes"])?.id).toBe("job.owner_name");
   });
 });

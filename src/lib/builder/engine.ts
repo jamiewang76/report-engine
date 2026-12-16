@@ -1,6 +1,6 @@
 import { isoDate, roundMoney, sumMoney } from "@/lib/reports/format";
 import { sortRows } from "@/lib/reports/grouping";
-import { DATASETS, fieldMap, readField, type CacheRow, type Field, type FieldContext } from "./catalog";
+import { DATASETS, datasetsOf, fieldMap, readField, type CacheRow, type CombinedField, type DatasetId, type Field, type FieldContext } from "./catalog";
 import { evaluate, parseFormula, type Expr } from "./formula";
 import { resolveFilters, type ActiveFilter, type TemplateDefinition } from "./template";
 
@@ -256,6 +256,8 @@ export function runTemplate(input: EngineInput): EngineResult {
   const byId = fieldMap(input.fields);
   const ctx: FieldContext = { asOf, tagNames: input.tagNames };
   const ds = DATASETS[def.dataset];
+  const docs = datasetsOf(def);
+  const rowNoun = docs.length > 1 ? "record" : ds.rowNoun;
 
   // 1. org guard (the store already scopes by org; this is a second check that never lets another org's row through)
   const own = (r: CacheRow) => r.org_id === undefined || r.org_id === input.orgId;
@@ -269,10 +271,11 @@ export function runTemplate(input: EngineInput): EngineResult {
     if (j.job_number != null && j.job_number !== "" && !jobsByNumber.has(String(j.job_number))) jobsByNumber.set(String(j.job_number), j);
   }
   const jobOf = (r: CacheRow): CacheRow | null => {
-    if (!ds.jobLink) return null;
-    const id = r[ds.jobLink.dealIdColumn];
+    const link = DATASETS[(r.__ds as DatasetId | undefined) ?? def.dataset]?.jobLink; // combined: each row's own document
+    if (!link) return null;
+    const id = r[link.dealIdColumn];
     if (id != null && id !== "" && jobsById.has(String(id))) return jobsById.get(String(id))!;
-    const jn = ds.jobLink.jobNumberColumn ? r[ds.jobLink.jobNumberColumn] : null;
+    const jn = link.jobNumberColumn ? r[link.jobNumberColumn] : null;
     return jn != null && jn !== "" ? jobsByNumber.get(String(jn)) ?? null : null;
   };
 
@@ -305,7 +308,7 @@ export function runTemplate(input: EngineInput): EngineResult {
   // 4. limit (on matching records)
   if (recs.length > limits.maxRows) {
     return { status: "too_many_rows", rowCount: recs.length,
-      message: `${recs.length.toLocaleString("en-US")} ${ds.rowNoun}s match; the limit is ${limits.maxRows.toLocaleString("en-US")}. Narrow your filters.` };
+      message: `${recs.length.toLocaleString("en-US")} ${rowNoun}s match; the limit is ${limits.maxRows.toLocaleString("en-US")}. Narrow your filters.` };
   }
 
   // 5. row formulas (blank when every input is blank; ÷0 blank; money rounded to cents)
@@ -436,6 +439,8 @@ export function runTemplate(input: EngineInput): EngineResult {
     for (const c of columns) {
       out[c.ref] = get(rec, c.ref);
       if (c.link) out[`${c.ref}__id`] = c.ref.startsWith("job.") ? rec.job?.id ?? null : rec.row.id;
+      const cf = byId.get(c.ref) as CombinedField | undefined;
+      if (cf?.rowLink) out[`${c.ref}__link`] = cf.perDataset[rec.row.__ds as DatasetId]?.link ?? null; // this row's own kind of record
     }
     if (columns.some((c) => c.link)) out.__job = rec.job?.id ?? (rec.row.deal_id as string | null | undefined) ?? null; // some CRM links need the job
     if (def.groupBy.length) out.__g = def.groupBy.map((g) => keyOf(rec, g.field, g.bucket).key); // the groups this record is in
