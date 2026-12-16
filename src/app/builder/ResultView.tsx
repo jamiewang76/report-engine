@@ -36,7 +36,7 @@ function RecordCell({ c, row }: { c: OutColumn; row: Row }) {
   return <td style={td}><a href={url} target="_blank" rel="noopener noreferrer" style={{ ...wrap, color: "#1f4fd1" }}>{show(c.format, row[c.ref]).text}</a></td>;
 }
 
-export default function ResultView({ result: r, rowNoun = { one: "record", many: "records" }, maxHeight = 620, part = "all", chart, onMoveColumn }: {
+export default function ResultView({ result: r, rowNoun = { one: "record", many: "records" }, maxHeight = 620, part = "all", chart, onMoveColumn, fill = false }: {
   result: SlimResult;
   rowNoun?: { one: string; many: string };
   /** Table height before it scrolls: px, or a CSS length (the Builder's full screen fits the window). */
@@ -47,7 +47,15 @@ export default function ResultView({ result: r, rowNoun = { one: "record", many:
   chart?: React.ReactNode;
   /** Builder only: column headings can be dragged to reorder the report's columns (by column ref). */
   onMoveColumn?: (fromRef: string, toRef: string) => void;
+  /**
+   * Builder full screen: fill the parent's height (a flex column) instead of a fixed height, so each table takes the
+   * space left under the tiles and its scroll bars (both directions) stay on screen.
+   */
+  fill?: boolean;
 }) {
+  const scrollBox: React.CSSProperties = fill
+    ? { ...card, padding: 0, overflow: "auto", flex: "1 1 0", minHeight: 240 }
+    : { ...card, padding: 0, overflow: "auto", maxHeight };
   const [dragRef, setDragRef] = useState<string | null>(null);
   const [overRef, setOverRef] = useState<string | null>(null);
   /** Props for a record column's heading: draggable when the builder allows reordering. */
@@ -150,7 +158,7 @@ export default function ResultView({ result: r, rowNoun = { one: "record", many:
 
   const headTop = r.pivot && !oneHeader ? 29 : 0;
   const recordsTable = (
-    <div style={{ ...card, padding: 0, overflow: "auto", maxHeight }}>
+    <div style={scrollBox}>
       <table style={{ borderCollapse: "collapse", width: "max-content" }}>
         <thead><tr>{r.columns.map((c) => { const d = dragHead(c.ref); return <th key={c.ref} {...d} style={{ ...th, ...(isNumeric(c.format) ? num : {}), ...d.style }}>{c.label}</th>; })}</tr></thead>
         <tbody>
@@ -162,12 +170,15 @@ export default function ResultView({ result: r, rowNoun = { one: "record", many:
     </div>
   );
   if (part === "records") {
+    if (r.columns.length && fill) return <div style={{ display: "flex", flexDirection: "column", flex: "1 1 0", minHeight: 0 }}>{recordsTable}</div>;
     return r.columns.length ? recordsTable : <div style={{ ...card, ...muted, textAlign: "center", padding: 24 }}>Add columns in step 2 to list the matching {rowNoun.many}.</div>;
   }
   const firstHead = r.groupLabels.join(" → ") || r.pivot?.label;
   return (
-    <div style={{ display: "grid", gridTemplateColumns: "minmax(0, 1fr)", gap: 12, minWidth: 0 }}>
-      <div style={{ display: "flex", gap: 10, flexWrap: "wrap" }}>
+    <div style={fill
+      ? { display: "flex", flexDirection: "column", gap: 12, minWidth: 0, flex: "1 1 0", minHeight: 0 }
+      : { display: "grid", gridTemplateColumns: "minmax(0, 1fr)", gap: 12, minWidth: 0 }}>
+      <div style={{ display: "flex", gap: 10, flexWrap: "wrap", flex: "none" }}>
         {!hasRecordCount && <Tile label={`Matching ${rowNoun.many}`} text={show("number", r.rowCount).text} />}
         {vals.map((v) => <Tile key={v.id} label={v.label} text={show(v.format, r.totals[v.id]).text} />)}
       </div>
@@ -176,7 +187,7 @@ export default function ResultView({ result: r, rowNoun = { one: "record", many:
       {nothing && <div style={{ ...card, ...muted, textAlign: "center", padding: 24 }}>Add columns to list {rowNoun.many}, or a grouping and values for a summary.</div>}
 
       {grouped && (
-        <div style={{ ...card, padding: 0, overflow: "auto", maxHeight }}>
+        <div style={scrollBox}>
           {canExpand && (
             <div style={{ ...muted, padding: "6px 10px", display: "flex", gap: 12, borderBottom: "1px solid #f2f4f7", position: "sticky", left: 0 }}>
               <button type="button" style={linkBtn} onClick={() => setOpen(new Set(allKeys()))}>Expand all</button>
@@ -216,13 +227,13 @@ export default function ResultView({ result: r, rowNoun = { one: "record", many:
       )}
 
       {r.columns.length > 0 && !inline && (!grouped || part === "all") && (
-        <div style={{ minWidth: 0 }}>
+        <div style={fill ? { minWidth: 0, display: "flex", flexDirection: "column", flex: !grouped || showRecords ? "1 1 0" : "none", minHeight: 0 } : { minWidth: 0 }}>
           {grouped && (
             <button type="button" style={linkBtn} onClick={() => setShowRecords((x) => !x)}>
               {showRecords ? "Hide" : "Show"} the {show("number", r.rowCount).text} matching {noun}
             </button>
           )}
-          {(!grouped || showRecords) && <div style={{ marginTop: grouped ? 8 : 0 }}>{recordsTable}</div>}
+          {(!grouped || showRecords) && <div style={{ marginTop: grouped ? 8 : 0, ...(fill ? { display: "flex", flexDirection: "column", flex: "1 1 0", minHeight: 0 } : {}) }}>{recordsTable}</div>}
         </div>
       )}
     </div>

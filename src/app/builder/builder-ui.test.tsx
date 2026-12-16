@@ -286,8 +286,11 @@ describe("builder layout (restyle)", () => {
     const records = render(<ResultView result={r as never} part="records" />);
     expect(records).toContain("INV-1");
     expect(records).not.toContain("Expand all");
-    // full screen: the table fits the window instead of a fixed height
-    expect(render(<ResultView result={r as never} part="records" maxHeight="calc(100vh - 150px)" />)).toContain("max-height:calc(100vh - 150px)");
+    // full screen: the table fills the space left (flex) instead of a fixed height, so its scroll bars stay on screen
+    const filled = render(<ResultView result={r as never} part="records" fill />);
+    expect(filled).toContain("flex:1 1 0");
+    expect(filled).not.toContain("max-height");
+    expect(render(<ResultView result={r as never} part="records" />)).toContain("max-height:620px");
   });
 
   it("the preview has a Full screen button (steps stay beside it; Esc exits)", async () => {
