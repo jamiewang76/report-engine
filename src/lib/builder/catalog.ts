@@ -44,8 +44,6 @@ export type Field = {
   groupable?: boolean;
   pivotable?: boolean;
   description?: string;
-  /** Percent stored as 0–100 in the CRM. Inside the builder every percent is a fraction (0.25 = 25%). */
-  percentOf100?: boolean;
   /** Replaced by a combined field (Job # + Job Name → Job): still valid in saved reports, not offered for new choices. */
   hidden?: boolean;
   /** Fixed display order for a text field's values (groups and split-into-columns), e.g. aging buckets. */
@@ -133,7 +131,7 @@ const JOB_FIELDS: Field[] = [
   col("material_cost", "Est. Material Cost", "money"),
   col("labor_cost", "Est. Labor Cost", "money"),
   col("other_cost", "Est. Other Cost", "money"),
-  col("win_probability", "Win Probability", "percent", { percentOf100: true }),
+  col("win_probability", "Win Probability", "percent"), // the CRM sends a fraction (0.4 = 40%), as every builder percent is
   raw("lost_reason", "Lost Reason", "text", "lostReason"),
   {
     id: "tags", label: "Tags", type: "tags",

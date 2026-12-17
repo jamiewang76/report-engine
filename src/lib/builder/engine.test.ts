@@ -438,11 +438,11 @@ describe("performance", () => {
 });
 
 describe("percents", () => {
-  it("CRM percents stored 0–100 become fractions (0.5 = 50%) for filters, values and display", () => {
+  it("CRM percents are fractions (the API sends winProbability 0.5 for 50%), used as is for filters, values and display", () => {
     const jobs: CacheRow[] = [
-      { org_id: ORG, id: "p1", owner_name: "Ann", win_probability: 50 },
-      { org_id: ORG, id: "p2", owner_name: "Ann", win_probability: 90 },
-      { org_id: ORG, id: "p3", owner_name: "Bob", win_probability: 10 },
+      { org_id: ORG, id: "p1", owner_name: "Ann", win_probability: 0.5 },
+      { org_id: ORG, id: "p2", owner_name: "Ann", win_probability: 0.9 },
+      { org_id: ORG, id: "p3", owner_name: "Bob", win_probability: 0.1 },
       { org_id: ORG, id: "p4", owner_name: "Bob", win_probability: null },
     ];
     const r = run({
@@ -509,5 +509,21 @@ describe("grouped + split into columns: records open under their group (e.g. Job
     }
     // without a pivot, records carry no column
     expect(run({ dataset: "invoices", columns: [{ ref: "number" }], groupBy: [{ field: "status" }] }, INV).rows[0].__p).toBeUndefined();
+  });
+});
+
+describe("weighted amount (Sales Forecast)", () => {
+  it("amount × win probability: 40% of 10,000 is 4,000 (not 40)", () => {
+    const jobs: CacheRow[] = [
+      { org_id: ORG, id: "w1", owner_name: "Ann", raw: { amount: 1000000 }, win_probability: 0.4 }, // Jobs Amount: the raw job, in CRM cents ($10,000)
+      { org_id: ORG, id: "w2", owner_name: "Ann", raw: { amount: 250000 }, win_probability: 0.1 },
+      { org_id: ORG, id: "w3", owner_name: "Ann", raw: { amount: 99900 }, win_probability: null },
+    ];
+    const r = run({
+      dataset: "jobs", columns: [{ ref: "amount" }, { ref: "weighted" }], rowFormulas: [{ id: "weighted", label: "Weighted", expr: "amount * win_probability", format: "money" }],
+      values: [{ id: "wtd", agg: "sum", field: "weighted" }],
+    }, jobs);
+    expect(r.preview.map((x) => x.weighted)).toEqual([4000, 250, 0]); // blank probability counts as 0
+    expect(r.totals.wtd).toBe(4250);
   });
 });

@@ -78,7 +78,7 @@ function normalize(f: Field, v: unknown): unknown {
   switch (f.type) {
     case "date": return isoDate(v);
     case "number": return num(v);
-    case "percent": { const n = num(v); return n == null || !f.percentOf100 ? n : n / 100; } // fractions: 0.25 = 25%
+    case "percent": return num(v); // fractions, as the CRM sends them: 0.25 = 25%
     case "money": return num(v) == null ? null : roundMoney(v);
     case "boolean": return v === true || v === false ? v : null;
     case "tags": return Array.isArray(v) ? v.map(String) : [];
