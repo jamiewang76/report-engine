@@ -102,8 +102,10 @@ click **Run**.
 - **When a bid or quote was sent** isn't recorded by the CRM (only its current status, e.g. Sent or Approved), so there
   is no "proposal sent" date. If your company tracks it, a Job custom date field (e.g. *Proposal Submitted*) appears
   among the fields and works in filters and date formulas.
-- **Later**: filters combine with AND only; "either … or" groups of conditions aren't available yet (Open as of covers
-  the common WIP case).
+- **Either … or (OR groups)**: under Filters, **Add an OR group**. A record matches when it matches every filter
+  outside the groups, and every filter in at least one group, e.g. *Pipeline is Retail*, and (*Stage is ITB*, or
+  *Owner is Ann* and *Amount over 50,000*). Up to 5 groups; filters in a group can be asked when running (left at
+  *(All)*, that filter doesn't count; a group left with no filters matches every record). Notes read "Any of: … or …".
 
 ## Fields
 
