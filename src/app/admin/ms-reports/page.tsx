@@ -19,10 +19,10 @@ type Ms = ReturnType<typeof msPublic>;
 export default async function AdminMsReports({ searchParams }: { searchParams: Promise<{ ok?: string; error?: string }> }) {
   const s = await requireSuperAdminPage();
   const { ok, error } = await searchParams;
-  const r = await adminListMs(store(), s);
+  // Independent reads at once (each is a database round trip from the Site); names of assigners after.
+  const [r, assignments, orgs, everyone] = await Promise.all([adminListMs(store(), s), activeAssignmentsWithOrgs(), orgOverview(), builtinEveryCompany()]);
   const reports = r.status === 200 ? (r.body as { reports: Ms[] }).reports : [];
-  const assignments = await activeAssignmentsWithOrgs();
-  const companies = (await orgOverview()).map((o) => ({ id: o.org_id, name: o.name })).sort((a, b) => a.name.localeCompare(b.name));
+  const companies = orgs.map((o) => ({ id: o.org_id, name: o.name })).sort((a, b) => a.name.localeCompare(b.name));
   const labels = await userLabels(assignments.map((a) => a.assigned_by));
   const action = (id: string) => p(`/api/admin/ms-reports/${encodeURIComponent(id)}`);
   const op = (id: string, value: string, label: string, danger = false) => (
@@ -71,7 +71,6 @@ export default async function AdminMsReports({ searchParams }: { searchParams: P
     );
   };
   const builtIn = REPORTS.filter((r) => r.status !== "retired");
-  const everyone = await builtinEveryCompany();
   const audienceOp = (id: string, value: "everyone" | "selected", label: string) => (
     <form action={assignAction(id)} method="post" style={{ margin: 0 }}>
       <input type="hidden" name="op" value={value} />

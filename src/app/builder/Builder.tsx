@@ -119,6 +119,9 @@ export function forPreview(d: Def): Def {
   };
 }
 
+const ZOOM_KEY = "re.builder.textSize";
+const ZOOMS = [1, 0.9, 0.8, 0.7, 0.6];
+
 /** A stable id for a value/formula from its label: lowercase, unique, never a field id (summary formulas refer to it). */
 function makeId(label: string, taken: Set<string>): string {
   const base = (label.toLowerCase().replace(/[^a-z0-9]+/g, "_").replace(/^_+|_+$/g, "").replace(/^(\d)/, "v_$1") || "value").slice(0, 32);
@@ -148,7 +151,10 @@ export default function Builder({ catalog, initial, openStep, ms = false }: { ca
   // Full screen preview (Jamie, 2026-12-16): wide reports without page scrolling; the steps stay beside it (hideable).
   const [full, setFull] = useState(false);
   const [stepsOpen, setStepsOpen] = useState(true);
-  const [zoom, setZoom] = useState(1); // full screen text size, to fit more columns on one screen
+  // Full screen text size, to fit more columns on one screen; remembered in this browser (read after hydration).
+  const [zoom, setZoomState] = useState(1);
+  useEffect(() => { const z = Number(localStorage.getItem(ZOOM_KEY)); if (ZOOMS.includes(z)) setZoomState(z); }, []);
+  const setZoom = (z: number) => { setZoomState(z); try { localStorage.setItem(ZOOM_KEY, String(z)); } catch { /* private mode: not remembered */ } };
   useEffect(() => {
     if (!full) return;
     const prev = document.body.style.overflow;
@@ -456,7 +462,7 @@ export default function Builder({ catalog, initial, openStep, ms = false }: { ca
               <>
                 <button type="button" style={btn()} onClick={() => setStepsOpen(!stepsOpen)} aria-pressed={!stepsOpen}>{stepsOpen ? "Hide steps" : "Show steps"}</button>
                 <select aria-label="Text size" title="Smaller text fits more columns on one screen" value={zoom} onChange={(e) => setZoom(Number(e.target.value))} style={input}>
-                  {[1, 0.9, 0.8, 0.7, 0.6].map((z) => <option key={z} value={z}>Text {Math.round(z * 100)}%</option>)}
+                  {ZOOMS.map((z) => <option key={z} value={z}>Text {Math.round(z * 100)}%</option>)}
                 </select>
               </>
             )}

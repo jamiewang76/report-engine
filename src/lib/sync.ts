@@ -185,11 +185,13 @@ export function quoteRow(q: Record<string, unknown>) {
 
 /** Change order list item (GET /api/ChangeOrders, ChangeOrderListDto) -> cache row. No job id: joined by job number. */
 export function changeOrderRow(c: Record<string, unknown>) {
-  // As the CRM shows it: numbered per job ("CO #1"), with the title after it when there is one ("CO #1 - Extra tile").
-  const n = str(c.jobSpecificNumber), title = str(c.title)?.trim();
+  // As the CRM shows it: numbered per job ("CO #1", "CO #12.1"), with the title after it when there is one
+  // ("CO #1 - Extra tile"). A number typed as words keeps its words ("Internal CO - Extra tile").
+  const n = str(c.jobSpecificNumber)?.trim(), title = str(c.title)?.trim();
+  const base = n ? (/^\d/.test(n) ? `CO #${n}` : n) : null;
   return {
     id: String(c.id),
-    number: n && /^\d+$/.test(n) ? `CO #${n}${title ? ` - ${title}` : ""}` : str(c.number),
+    number: base ? `${base}${title ? ` - ${title}` : ""}` : str(c.number),
     title: str(c.title),
     status: str(c.status),
     co_date: str(c.date),

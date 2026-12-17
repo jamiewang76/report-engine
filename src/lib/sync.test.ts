@@ -114,6 +114,8 @@ describe("B0: bid / quote / change order rows (synthetic records)", async () => 
     expect(changeOrderRow({ id: "c1", number: "XX-00000012", jobSpecificNumber: "3", title: " Extra tile " }).number).toBe("CO #3 - Extra tile");
     expect(changeOrderRow({ id: "c2", jobSpecificNumber: 1, title: "" }).number).toBe("CO #1");
     expect(changeOrderRow({ id: "c3", number: "XX-00000013" }).number).toBe("XX-00000013"); // no per-job number: the CRM's
+    expect(changeOrderRow({ id: "c4", jobSpecificNumber: "12.1", title: "Base" }).number).toBe("CO #12.1 - Base"); // sub-numbers too
+    expect(changeOrderRow({ id: "c5", jobSpecificNumber: "Internal CO", title: "Base" }).number).toBe("Internal CO - Base"); // words keep their words
   });
   it("empty money stays empty (not $0)", () => {
     expect(bidRow({ id: "b2" })).toMatchObject({ amount: null, profit: null, materials: null });
