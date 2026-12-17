@@ -33,6 +33,7 @@ export function pushdown(filters: ActiveFilter[], fields: Field[], asOf: string)
   const byId = fieldMap(fields);
   const out: CacheCondition[] = [];
   for (const f of filters) {
+    if (f.group) continue; // an OR group can't narrow what's read: the engine applies it
     const field = byId.get(f.field);
     if (!field || f.field.startsWith("job.") || !("column" in field.source)) continue;
     const column = field.source.column;

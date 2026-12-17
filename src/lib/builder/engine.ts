@@ -2,7 +2,7 @@ import { dateInTimeZone, isoDate, roundMoney, sumMoney } from "@/lib/reports/for
 import { sortRows } from "@/lib/reports/grouping";
 import { DATASETS, datasetsOf, fieldMap, readField, type CacheRow, type CombinedField, type DatasetId, type Field, type FieldContext } from "./catalog";
 import { evaluate, parseFormula, type Expr } from "./formula";
-import { closedFieldFor, resolveFilters, type ActiveFilter, type TemplateDefinition } from "./template";
+import { closedFieldFor, resolveFilters, type ActiveFilter, type TemplateDefinition, splitFilterGroups } from "./template";
 
 /**
  * Report Builder query engine (B2). Pure: no network, no database, no clock. The caller loads the org's cache rows
@@ -335,8 +335,8 @@ export function runTemplate(input: EngineInput): EngineResult {
   // 3. filters (saved, with "Ask when running" values from params)
   const resolved = resolveFilters(def, input.fields, input.params);
   if (!resolved.ok) throw new Error(`Invalid runtime values: ${resolved.errors.join("; ")}`); // callers validate first (400)
-  const applied = resolved.filters;
-  const active = applied;
+  const plan = splitFilterGroups(def.filters, resolved.filters);
+  const applied = [...plan.all, ...plan.groups.flat()]; // what the report shows as its filters (an OR that matches everything is left out)
   const pass = (rec: Rec, list: { field: string; op: string; value?: unknown }[]) =>
     list.every((f) => {
       if (f.op === "open_as_of") {
@@ -351,7 +351,7 @@ export function runTemplate(input: EngineInput): EngineResult {
   const recs: Rec[] = [];
   for (const row of rows) {
     const rec: Rec = { row, job: jobOf(row), v: new Map() };
-    if (pass(rec, active)) recs.push(rec);
+    if (pass(rec, plan.all) && (!plan.groups.length || plan.groups.some((g) => pass(rec, g)))) recs.push(rec);
   }
 
   // 4. limit (on matching records)

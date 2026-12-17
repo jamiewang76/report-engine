@@ -4,7 +4,7 @@ import { getCatalog } from "@/lib/builder/service";
 import type { Store } from "@/lib/store/types";
 import type { ReactElement } from "react";
 import { validateTemplate } from "@/lib/builder/template";
-import Builder, { syncFormulaColumns, autoTitle, choosePivot, dateControl, forPreview, sortKind, STEPS, withDateRange, type Def } from "./Builder";
+import Builder, { syncFormulaColumns, withoutFilterGroup, filterGroupIds, autoTitle, choosePivot, dateControl, forPreview, sortKind, STEPS, withDateRange, type Def } from "./Builder";
 import ResultView from "./ResultView";
 import { carryRef, moveItem, viewOf, type Catalog } from "./ui";
 import { runTemplate } from "@/lib/builder/engine";
@@ -398,5 +398,14 @@ describe("an unfinished calculated column", () => {
   it("isn't sent with the preview until it has a formula", () => {
     const d = { ...DEF, columns: [{ ref: "job" }, { ref: "calc_1" }], rowFormulas: [{ id: "calc_1", label: "Calculation 1", expr: " ", format: "money" }] } as Def;
     expect(forPreview(d).columns).toEqual([{ ref: "job" }]);
+  });
+});
+
+describe("OR groups in the builder", () => {
+  it("removing a group removes its filters and moves later groups up", () => {
+    const fs = [{ field: "a", op: "is" }, { field: "b", op: "is", group: 1 }, { field: "c", op: "is", group: 2 }, { field: "d", op: "is", group: 3 }];
+    const out = withoutFilterGroup(fs, 2);
+    expect(out.map((f) => [f.field, f.group])).toEqual([["a", undefined], ["b", 1], ["d", 2]]);
+    expect(filterGroupIds(out)).toEqual([1, 2]);
   });
 });

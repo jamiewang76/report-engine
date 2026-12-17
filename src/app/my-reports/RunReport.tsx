@@ -1,7 +1,7 @@
 "use client";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { p } from "@/lib/basePath";
-import { describeFilter } from "@/lib/builder/describe";
+import { describeFilter, describeFilters } from "@/lib/builder/describe";
 import { withFilterIds } from "@/lib/builder/template";
 import { formatDate, formatDateTime } from "@/lib/reports/format";
 import { ValueInput, type Def } from "../builder/Builder";
@@ -75,7 +75,7 @@ export default function RunReport({ template: t, fields, rowNoun }: { template: 
               {t.system ? " · Standard report" : t.mine ? "" : ` · Shared by ${t.createdBy}`}
             </div>
             <div>
-              <b>Filters:</b> {applied ? (applied.length ? applied.map((f) => describeFilter(f, byId)).join("; ") : "None (all records)") : "…"}
+              <b>Filters:</b> {applied ? describeFilters(applied, byId).join("; ") : "…"}
               {" · "}<b>Data as of</b> {h ? (h.dataAsOf ? formatDateTime(h.dataAsOf, h.timeZone) : "not yet synced") : "…"}
             </div>
           </div>

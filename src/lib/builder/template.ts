@@ -9,7 +9,7 @@ import { formulaType, parseFormula, usesFunctions } from "./formula";
  */
 
 export const SCHEMA_VERSION = 1;
-export const LIMITS = { columns: 30, filters: 20, groupBy: 2, values: 20, formulas: 10, sort: 3, topN: 1000, whereFilters: 5 } as const;
+export const LIMITS = { columns: 30, filters: 20, groupBy: 2, values: 20, formulas: 10, sort: 3, topN: 1000, whereFilters: 5, orGroups: 5 } as const;
 
 export const TEXT_OPS = ["is", "is_not", "any_of", "none_of", "contains", "is_empty", "is_not_empty"] as const;
 export const NUMBER_OPS = ["eq", "ne", "gt", "gte", "lt", "lte", "between", "is_empty", "is_not_empty"] as const;
@@ -57,6 +57,8 @@ const filterShape = z.object({
   /** Stable id: "Ask when running" answers (and links) are keyed by it, so reordering filters can't mix them up. */
   id: z.string().regex(/^[a-z][a-z0-9_]{0,39}$/).optional(),
   field: fieldRef,
+  /** OR group (1, 2…): a record matches when it matches every filter without a group, and every filter of at least one group. */
+  group: z.number().int().min(1).max(LIMITS.orGroups).optional(),
   op: z.enum(ALL_OPS),
   value: z.unknown().optional(),
   ask: z.boolean().optional(), // "Ask when running": the value is a runtime prompt (value = default, optional)
@@ -76,7 +78,7 @@ export const templateSchema = z.object({
     id: valueId,
     agg: z.enum(["sum", "count", "count_distinct", "avg", "min", "max", "sum_per_job"]),
     field: fieldRef.optional(), // omitted for count = number of records
-    where: z.array(filterShape.omit({ ask: true, label: true, id: true })).max(LIMITS.whereFilters).optional(), // conditional (SUM IF / COUNT IF)
+    where: z.array(filterShape.omit({ ask: true, label: true, id: true, group: true })).max(LIMITS.whereFilters).optional(), // conditional (SUM IF / COUNT IF)
     label: label.optional(),
     format: format.optional(),
   }).strict()).max(LIMITS.values).default([]),
@@ -128,7 +130,18 @@ function badValue(type: FieldType, op: string, v: unknown): string | null {
   }
 }
 
-export type ActiveFilter = { index: number; id?: string; field: string; op: string; value: unknown };
+export type ActiveFilter = { index: number; id?: string; group?: number; field: string; op: string; value: unknown };
+
+/**
+ * The filters to apply, split: every record must match `all`, and (when there are groups) every filter of at least one
+ * group. A group left with no condition (its asked filters answered "(All)") matches every record, so the OR is dropped.
+ */
+export function splitFilterGroups<F extends { group?: number }>(defFilters: readonly { group?: number }[], active: F[]): { all: F[]; groups: F[][] } {
+  const all = active.filter((f) => !f.group);
+  const ids = [...new Set(defFilters.map((f) => f.group).filter((g): g is number => !!g))].sort((a, b) => a - b);
+  const groups = ids.map((g) => active.filter((f) => f.group === g));
+  return { all, groups: groups.some((g) => !g.length) ? [] : groups };
+}
 
 /**
  * Filters with a stable id each (definitions saved before ids get f1, f2… in their order, skipping ids already taken).
@@ -175,7 +188,7 @@ export function resolveFilters(
     if (!field) { errors.push(`Filter ${i + 1}: unknown field`); return; }
     const bad = asked ? badValue(field.type, f.op, value) : null;
     if (bad) { errors.push(`"${f.label ?? field.label}" ${OP_LABEL[f.op] ?? f.op}: ${bad}`); return; }
-    out.push({ index: i, id: f.id, field: f.field, op: f.op, value: noValueOp ? undefined : value });
+    out.push({ index: i, id: f.id, ...(f.group ? { group: f.group } : {}), field: f.field, op: f.op, value: noValueOp ? undefined : value });
   });
   return errors.length ? { ok: false, errors } : { ok: true, filters: out };
 }

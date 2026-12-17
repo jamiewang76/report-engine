@@ -6,7 +6,7 @@ import { DATASETS, datasetsLabel, type DatasetId } from "./catalog";
 export type FieldInfo = { id: string; label: string; type: string; description?: string | null };
 import { OP_LABEL, type TemplateDefinition } from "./template";
 
-type FilterLike = { field: string; op: string; value?: unknown };
+type FilterLike = { field: string; op: string; value?: unknown; group?: number };
 
 /**
  * Plain-English wording shared by the builder UI, the report page header, and the Excel header block / Notes sheet,
@@ -70,8 +70,16 @@ export function describeFilter(f: FilterLike, fields: Map<string, FieldInfo>): s
   }
 }
 
-export const describeFilters = (filters: FilterLike[], fields: Map<string, FieldInfo>) =>
-  filters.length ? filters.map((f) => describeFilter(f, fields)) : ["None (all records)"];
+/** Filters in words: one line each, and the OR groups as one line ("Any of: (A and B) or (C)"). */
+export function describeFilters<F extends FilterLike>(filters: F[], fields: Map<string, FieldInfo>, each: (f: F) => string = (f) => describeFilter(f, fields)): string[] {
+  if (!filters.length) return ["None (all records)"];
+  const lines = filters.filter((f) => !f.group).map(each);
+  const ids = [...new Set(filters.map((f) => f.group).filter((g): g is number => !!g))].sort((a, b) => a - b);
+  const groups = ids.map((g) => filters.filter((f) => f.group === g).map(each));
+  if (groups.length === 1) lines.push(...groups[0]); // one group alone is just more filters
+  else if (groups.length) lines.push(`Any of: ${groups.map((g) => (g.length > 1 ? `(${g.join(" and ")})` : g[0])).join(" or ")}`);
+  return lines;
+}
 
 /** The report's definition as Notes lines: what it reports on and how. */
 export function describeDefinition(def: TemplateDefinition, fields: Map<string, FieldInfo>): [string, string][] {
@@ -83,7 +91,7 @@ export function describeDefinition(def: TemplateDefinition, fields: Map<string, 
   };
   const lines: [string, string][] = [["Reports on", def.datasets?.length ? datasetsLabel(def.datasets) : DATASETS[def.dataset as DatasetId]?.label ?? def.dataset]];
   lines.push(["Columns", def.columns.length ? def.columns.map((c) => c.label ?? label(c.ref)).join(", ") : "None"]);
-  lines.push(["Filters", def.filters.length ? def.filters.map((f) => describeFilter(f, fields) + (f.ask ? " (asked when running)" : "")).join("; ") : "None"]);
+  lines.push(["Filters", def.filters.length ? describeFilters(def.filters, fields, (f) => describeFilter(f, fields) + (f.ask ? " (asked when running)" : "")).join("; ") : "None"]);
   if (def.groupBy.length) lines.push(["Grouped by", def.groupBy.map((g) => label(g.field) + (g.bucket ? ` by ${g.bucket}` : "")).join(" → ")]);
   if (def.pivot) lines.push(["Split into columns by", label(def.pivot.field) + (def.pivot.bucket ? ` by ${def.pivot.bucket}` : "")]);
   for (const v of def.values) {

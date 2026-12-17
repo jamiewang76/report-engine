@@ -17,7 +17,7 @@ import {
  * server-side; the UI only offers valid choices and shows the server's plain-English problems.
  */
 
-type Filter = { id?: string; field: string; op: string; value?: unknown; ask?: boolean; label?: string };
+type Filter = { id?: string; group?: number; field: string; op: string; value?: unknown; ask?: boolean; label?: string };
 type Value = { id: string; agg: string; field?: string; where?: Filter[]; label?: string; format?: string };
 type Formula = { id: string; label: string; expr: string; format: string };
 export type Def = {
@@ -75,7 +75,7 @@ export const RANGES: { id: string; label: string; value: { preset: string; n?: n
 export function dateControl(def: Pick<Def, "dataset" | "filters">, ds: { fields: CatalogField[] }) {
   const fields = ds.fields.filter((f) => f.type === "date" && f.filterable);
   const isDate = (id: string) => fields.some((f) => f.id === id);
-  const index = def.filters.findIndex((f) => isDate(f.field) && !f.ask && !!f.op);
+  const index = def.filters.findIndex((f) => isDate(f.field) && !f.ask && !f.group && !!f.op); // not one inside an OR group
   const main = fields.find((f) => f.id === MAIN_DATE[def.dataset]) ?? fields.find((f) => f.id === "date" || f.id === "order_date") ?? fields[0]; // combined: Date
   if (index < 0) return { fields, index, field: main?.id ?? "", range: "all" };
   const f = def.filters[index];
@@ -720,7 +720,7 @@ function FilterEditor({ f, fields, onChange, allowAsk }: { f: Filter; fields: Ca
     <>
       <div style={{ display: "flex", gap: 6, flexWrap: "wrap" }}>
         <FieldSelect fields={fields} value={f.field} filter={(x) => x.filterable}
-          onChange={(id) => { const nf = fields.find((x) => x.id === id); const op = nf ? opsFor(nf)[0] : ""; onChange({ field: id, op, value: defaultValue(nf, op), ask: f.ask }); }} />
+          onChange={(id) => { const nf = fields.find((x) => x.id === id); const op = nf ? opsFor(nf)[0] : ""; onChange({ ...(f.id ? { id: f.id } : {}), field: id, op, value: defaultValue(nf, op), ask: f.ask }); }} />
         {field && (
           <select aria-label="Condition" value={f.op} style={input} onChange={(e) => onChange({ ...f, op: e.target.value, value: defaultValue(field, e.target.value) })}>
             {ops.map((o) => <option key={o} value={o}>{OP_LABEL[o] ?? o}</option>)}
@@ -802,16 +802,46 @@ export function ValueInput({ field, op, value, onChange, optional }: { field: Ca
   return null;
 }
 
+/** Filters without a group, then the OR groups (numbered 1, 2… with no gaps). */
+export const filterGroupIds = (filters: Filter[]) => [...new Set(filters.map((f) => f.group).filter((g): g is number => !!g))].sort((a, b) => a - b);
+
+/** The filters after removing OR group `g` (its filters go; later groups move up one). */
+export function withoutFilterGroup(filters: Filter[], g: number): Filter[] {
+  return filters.filter((f) => f.group !== g).map((f) => (f.group && f.group > g ? { ...f, group: f.group - 1 } : f));
+}
+
 function FiltersStep({ def, fields, update }: { def: Def; fields: CatalogField[]; update: (p: Partial<Def>) => void }) {
+  const full = def.filters.length >= LIMITS.filters;
+  const groups = filterGroupIds(def.filters);
+  const add = (group?: number) => update({ filters: withFilterIds([...def.filters, { field: "", op: "", ...(group ? { group } : {}) }]) });
+  const rows = (group: number | undefined) => def.filters.map((f, i) => ({ f, i })).filter(({ f }) => (f.group ?? 0) === (group ?? 0)).map(({ f, i }) => (
+    <Row key={f.id ?? i} onRemove={() => update({ filters: without(def.filters, i) })}>
+      <FilterEditor f={f} fields={fields} allowAsk onChange={(nf) => update({ filters: replace(def.filters, i, { ...nf, ...(f.group ? { group: f.group } : {}) }) })} />
+    </Row>
+  ));
   return (
     <>
-      <div style={muted}>Records must match every filter. Text matches ignore upper/lower case; “is not” also keeps blanks.</div>
-      {def.filters.map((f, i) => (
-        <Row key={i} onRemove={() => update({ filters: without(def.filters, i) })}>
-          <FilterEditor f={f} fields={fields} allowAsk onChange={(nf) => update({ filters: replace(def.filters, i, nf) })} />
-        </Row>
+      <div style={muted}>Records must match every filter here. Text matches ignore upper/lower case; “is not” also keeps blanks.</div>
+      {rows(undefined)}
+      <Add disabled={full} onClick={() => add()}>Add a filter</Add>
+      {groups.length > 0 && (
+        <div style={muted}>…and at least one of these groups (a record matches a group when it matches every filter in it):</div>
+      )}
+      {groups.map((g, k) => (
+        <Fragment key={g}>
+          {k > 0 && <div style={{ fontSize: 12, fontWeight: 700, color: "#1f4fd1", textAlign: "center" }}>OR</div>}
+          <div role="group" aria-label={`OR group ${g}`} style={{ border: "1px dashed #9db3f0", borderRadius: 8, padding: 8, display: "grid", gap: 6 }}>
+            <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", fontSize: 12, fontWeight: 600 }}>
+              <span>Group {g}</span>
+              <button type="button" style={{ ...btn(), fontSize: 12, padding: "2px 8px" }} onClick={() => update({ filters: withoutFilterGroup(def.filters, g) })}>Remove group</button>
+            </div>
+            {rows(g)}
+            <Add disabled={full} onClick={() => add(g)}>Add a filter to group {g}</Add>
+          </div>
+        </Fragment>
       ))}
-      <Add disabled={def.filters.length >= LIMITS.filters} onClick={() => update({ filters: withFilterIds([...def.filters, { field: "", op: "" }]) })}>Add a filter</Add>
+      <Add disabled={full || groups.length >= LIMITS.orGroups} onClick={() => add((groups.at(-1) ?? 0) + 1)}>Add an OR group</Add>
+      {groups.length === 1 && <div style={muted}>Add a second group for “this or that”, e.g. Stage is ITB, or Owner is Ann and Amount is over 50,000.</div>}
     </>
   );
 }
@@ -1089,7 +1119,7 @@ export function autoTitle(def: Pick<Def, "dataset" | "filters">, ds: { label: st
   const cap = (x: string) => x.replace(/\b\w/g, (c) => c.toUpperCase());
   let when = "";
   for (const f of def.filters) {
-    if (ds.fields.find((x) => x.id === f.field)?.type !== "date" || f.value == null) continue;
+    if (f.group || ds.fields.find((x) => x.id === f.field)?.type !== "date" || f.value == null) continue;
     if (f.op === "preset") {
       const v = f.value as { preset?: string; n?: number };
       const l = v.preset ? PRESET_LABEL[v.preset] : undefined;
