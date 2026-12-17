@@ -44,8 +44,10 @@ export function pushdown(filters: ActiveFilter[], fields: Field[], asOf: string)
       else if (f.op === "between") range = { from: (f.value as string[])[0], to: (f.value as string[])[1] };
       else if (f.op === "open_as_of") range = { to: f.value === "today" ? asOf : (f.value as string) }; // won on or before; Closed Date checked by the engine
       else if (f.op === "preset") { const p = f.value as { preset: string; n?: number }; range = presetRange(p.preset, asOf, p.n ?? 0); }
-      if (range?.from) out.push({ column, kind: "dateFrom", value: range.from });
-      if (range?.to) out.push({ column, kind: "dateTo", value: range.to });
+      // The database compares the stored value's UTC date; a company's local date is at most a day either side, so
+      // widen by a day and let the engine apply the exact (local-date) filter.
+      if (range?.from) out.push({ column, kind: "dateFrom", value: addDays(range.from, -1) });
+      if (range?.to) out.push({ column, kind: "dateTo", value: addDays(range.to, 1) });
     } else if (field.type === "text" && (f.op === "is" || f.op === "any_of")) {
       const values = f.op === "is" ? [f.value] : (f.value as unknown[]);
       if (values.every(ascii)) out.push({ column, kind: "textIn", values: values as string[] });

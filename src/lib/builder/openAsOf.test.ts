@@ -75,8 +75,8 @@ describe("Open as of", () => {
     const v = validateTemplate(def(D), []);
     if (!v.ok) throw new Error();
     expect(fieldsUsed(v.value, v.fields).map((f) => f.id)).toEqual(expect.arrayContaining(["won_date", "closed_date"]));
-    expect(pushdown([{ index: 0, field: "won_date", op: "open_as_of", value: D }], v.fields, "2026-12-16")).toEqual([{ column: "won_date", kind: "dateTo", value: D }]);
-    expect(pushdown([{ index: 0, field: "won_date", op: "open_as_of", value: "today" }], v.fields, "2026-12-16")).toEqual([{ column: "won_date", kind: "dateTo", value: "2026-12-16" }]);
+    expect(pushdown([{ index: 0, field: "won_date", op: "open_as_of", value: D }], v.fields, "2026-12-16")).toEqual([{ column: "won_date", kind: "dateTo", value: "2026-07-01" }]); // a day of margin: the database compares UTC dates
+    expect(pushdown([{ index: 0, field: "won_date", op: "open_as_of", value: "today" }], v.fields, "2026-12-16")).toEqual([{ column: "won_date", kind: "dateTo", value: "2026-12-17" }]);
     const byId = fieldMap(v.fields);
     expect(describeFilter({ field: "won_date", op: "open_as_of", value: D }, byId)).toMatch(/^Open as of (2026-06-30|6\/30\/2026|Jun 30, 2026)$/);
     expect(describeFilter({ field: "won_date", op: "open_as_of", value: "today" }, byId)).toBe("Open as of today");

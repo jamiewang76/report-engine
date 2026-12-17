@@ -28,7 +28,7 @@ export type EngineInput = {
   jobs?: CacheRow[];
   /** Today in the org's time zone (YYYY-MM-DD): relative date presets and "days past due" use it. */
   asOf: string;
-  /** The org's time zone: date math in calculated columns uses each timestamp's local calendar date. Default UTC. */
+  /** The org's time zone: every timestamp (columns, filters, groupings, pivots, date math) is its local calendar date. Default UTC. */
   timeZone?: string;
   tagNames?: ReadonlyMap<string, string>;
   /** "Ask when running" values by filter index ("0", "1"…). Missing = the filter's saved default, else no filter. */
@@ -74,9 +74,9 @@ export type EngineResult =
 const num = (v: unknown) => (v == null || v === "" || !Number.isFinite(Number(v)) ? null : Number(v));
 
 /** Normalize a raw field value to its type: dates → "YYYY-MM-DD", numbers → number, percents → fraction, tags → string[]. */
-function normalize(f: Field, v: unknown): unknown {
+function normalize(f: Field, v: unknown, timeZone: string): unknown {
   switch (f.type) {
-    case "date": return isoDate(v);
+    case "date": return localDate(v, timeZone); // the company's calendar date (timestamps); date-only values keep theirs
     case "number": return num(v);
     case "percent": return num(v); // fractions, as the CRM sends them: 0.25 = 25%
     case "money": return num(v) == null ? null : roundMoney(v);
@@ -93,18 +93,20 @@ function normalize(f: Field, v: unknown): unknown {
  * time with no zone, or exactly midnight UTC, which is how the CRM stores date-only fields) keep their date; real
  * timestamps (e.g. Create Date) take their local date in the org's time zone, so 11:30 pm local is still that day.
  */
-export function localDay(v: unknown, timeZone: string): number | null {
+export function localDate(v: unknown, timeZone: string): string | null {
   if (v == null || v === "") return null;
-  let date: string | null = null;
-  if (typeof v === "string" && /^\d{4}-\d{2}-\d{2}$/.test(v)) date = v;
-  else if (typeof v === "string" && /^\d{4}-\d{2}-\d{2}[T ]\d{2}:\d{2}(:\d{2}(\.\d+)?)?$/.test(v)) date = v.slice(0, 10); // no zone: a calendar date
-  else {
-    const d = v instanceof Date ? v : new Date(String(v));
-    if (Number.isNaN(d.getTime())) return null;
-    const midnightUtc = d.getUTCHours() === 0 && d.getUTCMinutes() === 0 && d.getUTCSeconds() === 0 && d.getUTCMilliseconds() === 0;
-    date = midnightUtc ? d.toISOString().slice(0, 10) : dateInTimeZone(d, timeZone);
-  }
-  return Math.round(Date.parse(`${date}T00:00:00Z`) / 86_400_000);
+  if (typeof v === "string" && /^\d{4}-\d{2}-\d{2}$/.test(v)) return v;
+  if (typeof v === "string" && /^\d{4}-\d{2}-\d{2}[T ]\d{2}:\d{2}(:\d{2}(\.\d+)?)?$/.test(v)) return v.slice(0, 10); // no zone: a calendar date
+  const d = v instanceof Date ? v : new Date(String(v));
+  if (Number.isNaN(d.getTime())) return isoDate(v);
+  const midnightUtc = d.getUTCHours() === 0 && d.getUTCMinutes() === 0 && d.getUTCSeconds() === 0 && d.getUTCMilliseconds() === 0;
+  return midnightUtc ? d.toISOString().slice(0, 10) : dateInTimeZone(d, timeZone);
+}
+
+/** localDate as a whole day number (days since 1970-01-01), for date math. */
+export function localDay(v: unknown, timeZone: string): number | null {
+  const date = localDate(v, timeZone);
+  return date == null ? null : Math.round(Date.parse(`${date}T00:00:00Z`) / 86_400_000);
 }
 
 const ymd = (y: number, m: number, d: number) => new Date(Date.UTC(y, m - 1, d)).toISOString().slice(0, 10);
@@ -293,6 +295,7 @@ export function runTemplate(input: EngineInput): EngineResult {
   const limits = { ...ENGINE_LIMITS, ...input.limits };
   const byId = fieldMap(input.fields);
   const ctx: FieldContext = { asOf, tagNames: input.tagNames };
+  const tz = input.timeZone ?? "UTC"; // dates are the company's calendar dates
   const ds = DATASETS[def.dataset];
   const docs = datasetsOf(def);
   const rowNoun = docs.length > 1 ? "record" : ds.rowNoun;
@@ -322,8 +325,8 @@ export function runTemplate(input: EngineInput): EngineResult {
     const f = byId.get(id);
     let val: unknown = null;
     if (f) {
-      if (id.startsWith("job.")) val = rec.job ? normalize(f, readField(f, rec.job, ctx)) : f.type === "tags" ? [] : null;
-      else val = normalize(f, readField(f, rec.row, ctx, rec.job));
+      if (id.startsWith("job.")) val = rec.job ? normalize(f, readField(f, rec.job, ctx), tz) : f.type === "tags" ? [] : null;
+      else val = normalize(f, readField(f, rec.row, ctx, rec.job), tz);
     }
     rec.v.set(id, val);
     return val;
@@ -359,7 +362,6 @@ export function runTemplate(input: EngineInput): EngineResult {
 
   // 5. row formulas (blank when every input is blank; ÷0 blank; money rounded to cents; a blank date blanks the result)
   const rowExprs = def.rowFormulas.map((rf) => ({ rf, expr: (parseFormula(rf.expr) as { expr: Expr }).expr }));
-  const tz = input.timeZone ?? "UTC";
   const isDate = (id: string) => !def.rowFormulas.some((r) => r.id === id) && byId.get(id)?.type === "date";
   const dayOf = (rec: Rec, id: string): number | null => {
     const f = byId.get(id)!;
