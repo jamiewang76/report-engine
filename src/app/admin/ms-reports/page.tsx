@@ -1,6 +1,7 @@
 import { p } from "@/lib/basePath";
 import { requireSuperAdminPage } from "@/lib/admin/guard";
 import { activeAssignmentsWithOrgs, builtinEveryCompany, orgOverview, userLabels } from "@/lib/admin/data";
+import { searchOrgsForAdmin } from "@/lib/admin/orgLookup";
 import { REPORTS } from "@/lib/reports/registry";
 import { adminListMs, isMsId, msPublic } from "@/lib/builder/msReports";
 import { store } from "@/lib/store";
@@ -16,9 +17,12 @@ type Ms = ReturnType<typeof msPublic>;
  * in, 2026-12-15). Report Builder reports (B6): publish, every company or selected companies, delete. Built-in reports
  * (code): selected companies only. Both: assign to a company / revoke here (or on the company's page).
  */
-export default async function AdminMsReports({ searchParams }: { searchParams: Promise<{ ok?: string; error?: string }> }) {
+export default async function AdminMsReports({ searchParams }: { searchParams: Promise<{ ok?: string; error?: string; find?: string; for?: string }> }) {
   const s = await requireSuperAdminPage();
-  const { ok, error } = await searchParams;
+  const { ok, error, find, for: findFor } = await searchParams;
+  // "Find in the CRM" on one report's card: any company, including ones nobody has signed in from yet (runs only on submit).
+  const q = find?.trim().slice(0, 80) ?? "";
+  const search = q && findFor ? await searchOrgsForAdmin(s, q) : null;
   // Independent reads at once (each is a database round trip from the Site); names of assigners after.
   const [r, assignments, orgs, everyone] = await Promise.all([adminListMs(store(), s), activeAssignmentsWithOrgs(), orgOverview(), builtinEveryCompany()]);
   const reports = r.status === 200 ? (r.body as { reports: Ms[] }).reports : [];
@@ -65,8 +69,39 @@ export default async function AdminMsReports({ searchParams }: { searchParams: P
             {free.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}
           </select>
           <button type="submit" style={button()}>Assign</button>
-          <span style={muted}>Company not listed? Find it under <a href={p("/admin")} style={{ color: "#1f4fd1" }}>Organizations</a> first.</span>
         </form>
+        <form action={p("/admin/ms-reports")} method="get" style={{ display: "flex", gap: 8, alignItems: "center", marginTop: 8, flexWrap: "wrap" }}>
+          <input type="hidden" name="for" value={id} />
+          <input name="find" defaultValue={findFor === id ? q : ""} placeholder="Company not listed? Search the CRM by name" aria-label="Search the CRM for a company" style={{ ...input, minWidth: 280 }} />
+          <button type="submit" style={button()}>Find in the CRM</button>
+          <span style={muted}>Companies that haven&apos;t signed in yet can be assigned; the report is waiting when they first sign in.</span>
+        </form>
+        {search && findFor === id && (
+          <div style={{ marginTop: 8 }}>
+            {search.crmNote && <div style={muted}>{search.crmNote}</div>}
+            {!search.hits.length ? <div style={muted}>No companies match “{q}”.</div> : (
+              <table style={table}>
+                <thead><tr><th style={th}>Company</th><th style={th}>Signed in</th><th style={th}></th></tr></thead>
+                <tbody>
+                  {search.hits.slice(0, 20).map((h) => (
+                    <tr key={h.id}>
+                      <td style={td}>{h.name}</td>
+                      <td style={td}>{h.inApp ? "Yes" : "Not yet"}</td>
+                      <td style={{ ...td, textAlign: "right" }}>
+                        {rows.some((a) => a.org_id === h.id) ? <span style={muted}>Assigned</span> : (
+                          <form action={assignAction(id)} method="post" style={{ margin: 0 }}>
+                            <input type="hidden" name="op" value="assign" /><input type="hidden" name="orgId" value={h.id} />
+                            <button type="submit" style={button()}>Assign</button>
+                          </form>
+                        )}
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            )}
+          </div>
+        )}
       </>
     );
   };
