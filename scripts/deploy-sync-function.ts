@@ -69,6 +69,11 @@ async function bundle(dir: string) {
     // pg and others still call require(): give the ESM bundle one.
     banner: { js: "import { createRequire } from 'module'; const require = createRequire(import.meta.url);" },
   });
+  // The function uses customers' stored CRM tokens only if the runtime marker made it into the code (connection.ts).
+  const code = fs.readFileSync(path.join(dir, "main.js"), "utf8");
+  if (code.includes("process.env.REPORT_ENGINE_RUNTIME") || !code.includes('"sync-function"')) {
+    throw new Error("Bundle check failed: REPORT_ENGINE_RUNTIME was not replaced, so the function could not use stored CRM tokens. Not deploying.");
+  }
   fs.writeFileSync(path.join(dir, "package.json"), JSON.stringify({ name: "re-sync", private: true, type: "module", main: "main.js" }));
 }
 

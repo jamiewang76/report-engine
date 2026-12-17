@@ -57,7 +57,10 @@ const tokenCache = new Map<string, { token: string; expiresAt: number }>();
  * bundle sets REPORT_ENGINE_RUNTIME), never by a local script or dev server: refreshing one rotates it, which can break
  * the customer's connection in the other store (2026-12-16). Tests (NODE_ENV=test) use mocks.
  */
-export function storedTokensAllowed(env: Record<string, string | undefined> = process.env): boolean {
+export function storedTokensAllowed(
+  // Written out in full: the sync function's bundler replaces the exact text process.env.REPORT_ENGINE_RUNTIME.
+  env: Record<string, string | undefined> = { NODE_ENV: process.env.NODE_ENV, REPORT_ENGINE_RUNTIME: process.env.REPORT_ENGINE_RUNTIME },
+): boolean {
   return env.NODE_ENV === "production" || env.NODE_ENV === "test" || env.REPORT_ENGINE_RUNTIME === "sync-function";
 }
 
