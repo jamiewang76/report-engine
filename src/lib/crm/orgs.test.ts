@@ -40,3 +40,14 @@ describe("switchOrgToken", () => {
     await expect(switchOrgToken(token, "o9")).rejects.toThrow("Not a member");
   });
 });
+
+import { storedTokensAllowed } from "./connection";
+describe("stored CRM tokens are never used locally", () => {
+  it("only the deployed site (production build), the sync function, or tests with mocks", () => {
+    expect(storedTokensAllowed({ NODE_ENV: "production" })).toBe(true);
+    expect(storedTokensAllowed({ REPORT_ENGINE_RUNTIME: "sync-function" })).toBe(true);
+    expect(storedTokensAllowed({ NODE_ENV: "test" })).toBe(true);
+    expect(storedTokensAllowed({})).toBe(false); // a local tsx script
+    expect(storedTokensAllowed({ NODE_ENV: "development" })).toBe(false); // next dev
+  });
+});

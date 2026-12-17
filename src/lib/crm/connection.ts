@@ -52,8 +52,18 @@ export async function saveSwitchedConnection(
  */
 const tokenCache = new Map<string, { token: string; expiresAt: number }>();
 
+/**
+ * Customers' stored CRM tokens are used only by the deployed site (a production build) and the sync function (its
+ * bundle sets REPORT_ENGINE_RUNTIME), never by a local script or dev server: refreshing one rotates it, which can break
+ * the customer's connection in the other store (2026-12-16). Tests (NODE_ENV=test) use mocks.
+ */
+export function storedTokensAllowed(env: Record<string, string | undefined> = process.env): boolean {
+  return env.NODE_ENV === "production" || env.NODE_ENV === "test" || env.REPORT_ENGINE_RUNTIME === "sync-function";
+}
+
 /** Fresh access token from a sign-in row's refresh token (stores the rotated refresh token). */
 async function accessTokenFromSignIn(orgId: string, userId: string): Promise<string> {
+  if (!storedTokensAllowed()) throw new Error("Customers' CRM tokens are used only by the deployed site and the sync function, not locally");
   const key = `${orgId}|${userId}`;
   const hit = tokenCache.get(key);
   if (hit && hit.expiresAt > Date.now()) return hit.token;

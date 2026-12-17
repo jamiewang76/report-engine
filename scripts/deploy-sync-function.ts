@@ -65,6 +65,7 @@ async function bundle(dir: string) {
   await build({
     entryPoints: ["functions/re-sync/main.ts"], bundle: true, platform: "node", target: "node22", format: "esm",
     outfile: path.join(dir, "main.js"), external: ["pg-native"], logLevel: "warning",
+    define: { "process.env.REPORT_ENGINE_RUNTIME": '"sync-function"' }, // may use customers' stored CRM tokens (connection.ts)
     // pg and others still call require(): give the ESM bundle one.
     banner: { js: "import { createRequire } from 'module'; const require = createRequire(import.meta.url);" },
   });

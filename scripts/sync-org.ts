@@ -3,7 +3,10 @@
  *
  *   STORE=postgres npx tsx --env-file-if-exists=.env.local --tsconfig scripts/tsconfig.json scripts/sync-org.ts <orgId> [--full]
  *
- * Uses the org's stored connection like the nightly sync (the CRM may rotate its refresh token; the new one is saved
+ * NO LONGER RUNS LOCALLY: customers' stored CRM tokens are used only by the deployed site and the sync function
+ * (connection.ts storedTokensAllowed). Use "Sync CRM data" in the app, or the sync function, instead.
+ *
+ * Used the org's stored connection like the nightly sync (the CRM may rotate its refresh token; the new one is saved
  * in this store only). Tables: the same rule as the nightly sync (assigned reports' optional tables).
  * Prints per-dataset counts only.
  */
