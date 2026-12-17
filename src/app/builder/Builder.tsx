@@ -1,7 +1,7 @@
 "use client";
 import { Fragment, useEffect, useMemo, useRef, useState } from "react";
 import { p } from "@/lib/basePath";
-import { DATE_PRESETS, GROUP_BUCKETS, LIMITS, OP_LABEL, opsFor, PIVOT_BUCKETS } from "@/lib/builder/template";
+import { DATE_PRESETS, GROUP_BUCKETS, LIMITS, OP_LABEL, opsFor, PIVOT_BUCKETS, withFilterIds } from "@/lib/builder/template";
 import ResultView, { type SlimResult } from "./ResultView";
 import Chart from "./Chart";
 import { Icon, type IconName } from "../components/icons";
@@ -17,7 +17,7 @@ import {
  * server-side; the UI only offers valid choices and shows the server's plain-English problems.
  */
 
-type Filter = { field: string; op: string; value?: unknown; ask?: boolean; label?: string };
+type Filter = { id?: string; field: string; op: string; value?: unknown; ask?: boolean; label?: string };
 type Value = { id: string; agg: string; field?: string; where?: Filter[]; label?: string; format?: string };
 type Formula = { id: string; label: string; expr: string; format: string };
 export type Def = {
@@ -107,8 +107,10 @@ export function forPreview(d: Def): Def {
     .filter((v) => v.agg === "count" || !!v.field)
     .map((v) => ({ ...v, where: v.where?.filter((w) => complete(w, false)) }))
     .map((v) => (v.where?.length ? v : { ...v, where: undefined }));
+  const blankFormulas = new Set(d.rowFormulas.filter((r) => !r.expr.trim()).map((r) => r.id));
   return {
     ...d,
+    columns: d.columns.filter((c) => !blankFormulas.has(c.ref)), // an unfinished calculated column isn't shown yet
     filters: d.filters.filter((f) => complete(f, true)),
     groupBy: d.groupBy.filter((g) => !!g.field),
     values,
@@ -803,7 +805,7 @@ function FiltersStep({ def, fields, update }: { def: Def; fields: CatalogField[]
           <FilterEditor f={f} fields={fields} allowAsk onChange={(nf) => update({ filters: replace(def.filters, i, nf) })} />
         </Row>
       ))}
-      <Add disabled={def.filters.length >= LIMITS.filters} onClick={() => update({ filters: [...def.filters, { field: "", op: "" }] })}>Add a filter</Add>
+      <Add disabled={def.filters.length >= LIMITS.filters} onClick={() => update({ filters: withFilterIds([...def.filters, { field: "", op: "" }]) })}>Add a filter</Add>
     </>
   );
 }
@@ -957,6 +959,15 @@ function FormulaList({ title, help, list, refs, onChange, takenIds, fmt }: {
   );
 }
 
+/** A new calculated column is shown as a column (uncheck it in Columns to hide it); a removed one leaves Columns. */
+export function syncFormulaColumns(def: Def, next: Formula[]): Def["columns"] {
+  const before = new Set(def.rowFormulas.map((r) => r.id));
+  const after = new Set(next.map((r) => r.id));
+  const kept = def.columns.filter((c) => !before.has(c.ref) || after.has(c.ref));
+  const added = next.filter((r) => !before.has(r.id)).map((r) => ({ ref: r.id }));
+  return [...kept, ...added].slice(0, LIMITS.columns);
+}
+
 function CalculatedStep({ def, fields, update, takenIds }: { def: Def; fields: CatalogField[]; update: (p: Partial<Def>) => void; takenIds: () => Set<string> }) {
   const numeric = fields.filter((f) => ["number", "money", "percent", "date"].includes(f.type)).map((f) => ({ id: f.id, label: f.label }));
   return (
@@ -967,8 +978,8 @@ function CalculatedStep({ def, fields, update, takenIds }: { def: Def; fields: C
         same, and <code>TODAY()</code> is today, e.g. days since created: <code>TODAY() - created_on</code>. Use the Number format; a blank date
         leaves the result blank.
       </div>
-      <FormulaList title="Calculated columns (per record)" help="e.g. Open = Total − Paid. Add it as a column, or sum it in Values." list={def.rowFormulas}
-        refs={[...numeric, ...def.rowFormulas.map((r) => ({ id: r.id, label: r.label }))]} onChange={(rowFormulas) => update({ rowFormulas })} takenIds={takenIds} fmt="money" />
+      <FormulaList title="Calculated columns (per record)" help="e.g. Open = Total − Paid. Each one is added as a column (uncheck it in Columns to hide it); sum it in Values for group totals." list={def.rowFormulas}
+        refs={[...numeric, ...def.rowFormulas.map((r) => ({ id: r.id, label: r.label }))]} onChange={(rowFormulas) => update({ rowFormulas, columns: syncFormulaColumns(def, rowFormulas) })} takenIds={takenIds} fmt="money" />
       <FormulaList title="Summary formulas (per group and total)" help="Built from your values, e.g. Margin % = Profit ÷ Pre-tax, or Open % = Open bids ÷ All bids. Weighted correctly at every level." list={def.summaryFormulas}
         refs={[...def.values.map((v) => ({ id: v.id, label: v.label ?? v.id })), ...def.summaryFormulas.map((s) => ({ id: s.id, label: s.label }))]} onChange={(summaryFormulas) => update({ summaryFormulas })} takenIds={takenIds} fmt="percent" />
     </>

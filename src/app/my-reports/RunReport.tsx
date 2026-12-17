@@ -2,6 +2,7 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { p } from "@/lib/basePath";
 import { describeFilter } from "@/lib/builder/describe";
+import { withFilterIds } from "@/lib/builder/template";
 import { formatDate, formatDateTime } from "@/lib/reports/format";
 import { ValueInput, type Def } from "../builder/Builder";
 import Chart from "../builder/Chart";
@@ -24,9 +25,9 @@ type Out = { result: SlimResult; header: Header; ms: number };
 
 export default function RunReport({ template: t, fields, rowNoun }: { template: RunTemplate; fields: CatalogField[]; rowNoun: { one: string; many: string } }) {
   const byId = useMemo(() => new Map(fields.map((f) => [f.id, f])), [fields]);
-  const asked = t.definition.filters.map((f, i) => ({ f, i })).filter((x) => x.f.ask);
-  // Answers start from each filter's saved value ("(All)" when it has none).
-  const [answers, setAnswers] = useState<Record<string, unknown>>(() => Object.fromEntries(asked.map(({ f, i }) => [String(i), f.value])));
+  // Answers are keyed by each filter's stable id, and start from its saved value ("(All)" when it has none).
+  const asked = withFilterIds(t.definition.filters).map((f, i) => ({ f, i, key: f.id })).filter((x) => x.f.ask);
+  const [answers, setAnswers] = useState<Record<string, unknown>>(() => Object.fromEntries(asked.map(({ f, key }) => [key, f.value])));
   const [out, setOut] = useState<Out | null>(null);
   const [errors, setErrors] = useState<string[] | null>(null);
   const [busy, setBusy] = useState(false);
@@ -90,13 +91,13 @@ export default function RunReport({ template: t, fields, rowNoun }: { template: 
 
       {asked.length > 0 && (
         <form onSubmit={(e) => { e.preventDefault(); void run(params); }} style={{ ...card, display: "flex", gap: 16, flexWrap: "wrap", alignItems: "flex-end", padding: 12 }}>
-          {asked.map(({ f, i }) => {
+          {asked.map(({ f, i, key }) => {
             const field = byId.get(f.field);
             if (!field) return null;
             return (
               <label key={i} style={{ display: "grid", gap: 4, fontSize: 13 }}>
                 <span style={{ fontWeight: 600 }}>{f.label ?? field.label} <span style={{ ...muted, fontWeight: 400 }}>{f.op === "preset" ? "" : describeFilter({ field: f.field, op: f.op }, byId).replace(field.label, "").trim()}</span></span>
-                <ValueInput field={field} op={f.op} value={answers[String(i)]} optional onChange={(v) => setAnswers((a) => ({ ...a, [String(i)]: v }))} />
+                <ValueInput field={field} op={f.op} value={answers[key]} optional onChange={(v) => setAnswers((a) => ({ ...a, [key]: v }))} />
               </label>
             );
           })}

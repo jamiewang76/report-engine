@@ -54,6 +54,8 @@ const label = z.string().trim().min(1).max(80);
 const format = z.enum(["money", "number", "percent", "date", "text"]);
 
 const filterShape = z.object({
+  /** Stable id: "Ask when running" answers (and links) are keyed by it, so reordering filters can't mix them up. */
+  id: z.string().regex(/^[a-z][a-z0-9_]{0,39}$/).optional(),
   field: fieldRef,
   op: z.enum(ALL_OPS),
   value: z.unknown().optional(),
@@ -74,7 +76,7 @@ export const templateSchema = z.object({
     id: valueId,
     agg: z.enum(["sum", "count", "count_distinct", "avg", "min", "max", "sum_per_job"]),
     field: fieldRef.optional(), // omitted for count = number of records
-    where: z.array(filterShape.omit({ ask: true, label: true })).max(LIMITS.whereFilters).optional(), // conditional (SUM IF / COUNT IF)
+    where: z.array(filterShape.omit({ ask: true, label: true, id: true })).max(LIMITS.whereFilters).optional(), // conditional (SUM IF / COUNT IF)
     label: label.optional(),
     format: format.optional(),
   }).strict()).max(LIMITS.values).default([]),
@@ -126,10 +128,26 @@ function badValue(type: FieldType, op: string, v: unknown): string | null {
   }
 }
 
-export type ActiveFilter = { index: number; field: string; op: string; value: unknown };
+export type ActiveFilter = { index: number; id?: string; field: string; op: string; value: unknown };
 
 /**
- * The filters a run applies: saved filters, with "Ask when running" answers from `params` (keyed by filter index).
+ * Filters with a stable id each (definitions saved before ids get f1, f2… in their order, skipping ids already taken).
+ * Ids that are already there never change.
+ */
+export function withFilterIds<F extends { id?: string }>(filters: F[]): (F & { id: string })[] {
+  const taken = new Set(filters.map((f) => f.id).filter(Boolean) as string[]);
+  let n = 1;
+  return filters.map((f) => {
+    if (f.id) return f as F & { id: string };
+    while (taken.has(`f${n}`)) n++;
+    taken.add(`f${n}`);
+    return { ...f, id: `f${n}` };
+  });
+}
+
+/**
+ * The filters a run applies: saved filters, with "Ask when running" answers from `params`, keyed by the filter's id
+ * (older links keyed by position, "0", "1"…, still work).
  * Runtime answers come from the request, so they are validated like saved values. An asked filter with no answer and
  * no saved default is skipped ("All").
  */
@@ -139,20 +157,25 @@ export function resolveFilters(
   const byId = fieldMap(fields);
   const out: ActiveFilter[] = [];
   const errors: string[] = [];
+  const filters = withFilterIds(def.filters);
+  const keyOf = new Map<number, string>(); // filter index → the params key that answers it
   for (const k of Object.keys(params)) {
-    const i = Number(k);
-    if (!Number.isInteger(i) || !def.filters[i]?.ask) errors.push(`Runtime value "${k}": there is no "Ask when running" filter ${k}`);
+    const byKey = filters.findIndex((f) => f.id === k);
+    const i = byKey >= 0 ? byKey : /^\d+$/.test(k) ? Number(k) : -1; // id, else a position (older links)
+    if (i < 0 || !filters[i]?.ask) { errors.push(`Runtime value "${k}": there is no "Ask when running" filter ${k}`); continue; }
+    if (byKey >= 0 || !keyOf.has(i)) keyOf.set(i, k); // an id wins over a position
   }
-  def.filters.forEach((f, i) => {
-    const asked = f.ask && Object.hasOwn(params, String(i)) && params[String(i)] !== null && params[String(i)] !== "";
-    const value = asked ? params[String(i)] : f.value;
+  filters.forEach((f, i) => {
+    const k = keyOf.get(i);
+    const asked = f.ask && k !== undefined && params[k] !== null && params[k] !== "";
+    const value = asked ? params[k!] : f.value;
     const noValueOp = ["is_empty", "is_not_empty", "is_true", "is_false"].includes(f.op);
     if (!noValueOp && value === undefined) return;
     const field = byId.get(f.field);
     if (!field) { errors.push(`Filter ${i + 1}: unknown field`); return; }
     const bad = asked ? badValue(field.type, f.op, value) : null;
     if (bad) { errors.push(`"${f.label ?? field.label}" ${OP_LABEL[f.op] ?? f.op}: ${bad}`); return; }
-    out.push({ index: i, field: f.field, op: f.op, value: noValueOp ? undefined : value });
+    out.push({ index: i, id: f.id, field: f.field, op: f.op, value: noValueOp ? undefined : value });
   });
   return errors.length ? { ok: false, errors } : { ok: true, filters: out };
 }
@@ -167,6 +190,9 @@ export function validateTemplate(input: unknown, customFields: readonly CustomFi
     return { ok: false, errors: parsed.error.issues.map((i) => `${i.path.length ? `${i.path.join(".")}: ` : ""}${i.message}`) };
   }
   const t = parsed.data;
+  const dupFilterIds = t.filters.map((f) => f.id).filter((x, i, a) => x && a.indexOf(x) !== i);
+  if (dupFilterIds.length) return { ok: false, errors: [`Filters: the id "${dupFilterIds[0]}" is used twice`] };
+  t.filters = withFilterIds(t.filters); // older definitions get ids on read; saving keeps them
   if (t.datasets) {
     const docs = combinable(t.datasets);
     if (!docs) return { ok: false, errors: [`${t.datasets.map((d) => DATASETS[d].label).join(" and ")} can't be in one report (Bids, Quotes and Change Orders can; so can Purchase Orders and Work Orders)`] };

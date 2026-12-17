@@ -4,7 +4,7 @@ import { getCatalog } from "@/lib/builder/service";
 import type { Store } from "@/lib/store/types";
 import type { ReactElement } from "react";
 import { validateTemplate } from "@/lib/builder/template";
-import Builder, { autoTitle, choosePivot, dateControl, forPreview, sortKind, STEPS, withDateRange, type Def } from "./Builder";
+import Builder, { syncFormulaColumns, autoTitle, choosePivot, dateControl, forPreview, sortKind, STEPS, withDateRange, type Def } from "./Builder";
 import ResultView from "./ResultView";
 import { carryRef, moveItem, viewOf, type Catalog } from "./ui";
 import { runTemplate } from "@/lib/builder/engine";
@@ -380,5 +380,23 @@ describe("Open as of in the builder", () => {
     expect(won).toContain("won by then and not closed by then");
     expect(html(def("won_date", "2026-06-30"))).toMatch(/type="date" aria-label="Open as of date"[^>]*value="2026-06-30"/);
     expect(html(def("closed_date", "2026-06-30"))).not.toContain("open as of");
+  });
+});
+
+describe("calculated columns show as columns", () => {
+  const f = (id: string) => ({ id, label: id, expr: "amount * 2", format: "money" });
+  const base = { ...DEF, columns: [{ ref: "job" }, { ref: "weighted" }], rowFormulas: [f("weighted")] } as Def;
+  it("a new one is added to Columns; one the user unchecked stays unchecked; a removed one leaves Columns", () => {
+    expect(syncFormulaColumns(base, [f("weighted"), f("calc_2")])).toEqual([{ ref: "job" }, { ref: "weighted" }, { ref: "calc_2" }]);
+    const unchecked = { ...base, columns: [{ ref: "job" }] } as Def;
+    expect(syncFormulaColumns(unchecked, [f("weighted")])).toEqual([{ ref: "job" }]); // editing it doesn't bring it back
+    expect(syncFormulaColumns(base, [])).toEqual([{ ref: "job" }]);
+  });
+});
+
+describe("an unfinished calculated column", () => {
+  it("isn't sent with the preview until it has a formula", () => {
+    const d = { ...DEF, columns: [{ ref: "job" }, { ref: "calc_1" }], rowFormulas: [{ id: "calc_1", label: "Calculation 1", expr: " ", format: "money" }] } as Def;
+    expect(forPreview(d).columns).toEqual([{ ref: "job" }]);
   });
 });
