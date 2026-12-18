@@ -6,7 +6,7 @@ import { headerOrgs, isSuperAdminNow } from "./headerData";
 import UserMenu from "./UserMenu";
 
 /** Shared top bar: title, Admin link (live check; /admin re-checks server-side on every request), user/org menu. */
-export default async function AppHeader({ session: s, active }: { session: Session; active?: "reports" | "builder" | "admin" }) {
+export default async function AppHeader({ session: s, active }: { session: Session; active?: "reports" | "builder" | "admin" | "help" }) {
   const [orgs, admin] = await Promise.all([headerOrgs(s), isSuperAdminNow(s)]); // started early by the page (preloadHeader)
   const current = orgs.find((o) => o.id === s.orgId) ?? { id: s.orgId, name: s.orgName ?? "Current organization" };
   if (!orgs.some((o) => o.id === current.id)) orgs.unshift(current);
@@ -21,9 +21,10 @@ export default async function AppHeader({ session: s, active }: { session: Sessi
       <div style={{ maxWidth: 1100, margin: "0 auto", padding: "10px 24px", display: "flex", alignItems: "center", justifyContent: "space-between", gap: 16 }}>
         <div style={{ display: "flex", alignItems: "center", gap: 20 }}>
           <Nav to="/" style={{ fontSize: 18, fontWeight: 700, color: "#1a1a1a", textDecoration: "none" }}>Report Engine</Nav>
-          {(admin || builderEnabled()) && <Nav to="/" style={link(active !== "admin" && active !== "builder")}>Reports</Nav>}
+          {(admin || builderEnabled()) && <Nav to="/" style={link(active !== "admin" && active !== "builder" && active !== "help")}>Reports</Nav>}
           {builderEnabled() && <Nav to="/builder" style={link(active === "builder")}>Build a report</Nav>}
           {admin && <Nav to="/admin" style={link(active === "admin")}>Admin</Nav>}
+          <Nav to="/help" style={link(active === "help")}>Help</Nav>
         </div>
         <UserMenu name={s.name} email={s.email} currentOrg={current} orgs={orgs} />
       </div>

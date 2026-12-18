@@ -13,6 +13,8 @@ import ReportLibrary from "./components/ReportLibrary";
 import { msId } from "@/lib/builder/msReports";
 import { fromTemplate, kindOf, type HomeTemplate, type LibraryItem } from "./components/library";
 import { Icon } from "./components/icons";
+import Welcome from "./components/Welcome";
+import { openHref } from "./components/library";
 
 export const dynamic = "force-dynamic";
 
@@ -47,7 +49,7 @@ export default async function Home({ searchParams }: { searchParams: Promise<{ e
   type Listed = Omit<HomeTemplate, "dataset"> & { definition: { dataset?: string } };
   const withDataset = (t: Listed): HomeTemplate => ({ ...t, dataset: t.definition?.dataset ?? "" });
   // Every read at once (2026-12-16: one after another took ~3 s; each is a database round trip or three).
-  const [reports, msListed, mineListed, msAll, everyBuiltin, admin, status] = await Promise.all([
+  const [reports, msListed, mineListed, msAll, everyBuiltin, admin, status, prefs] = await Promise.all([
     visibleReports(store(), s.orgId), // built-in reports: live ones assigned to this org or given to every company
     builder ? listMsReports({ store: store() }, s) : [], // MeasureSquare reports given to this company (B6)
     builder ? listTemplates({ store: store() }, s) : null,
@@ -55,7 +57,9 @@ export default async function Home({ searchParams }: { searchParams: Promise<{ e
     store().everyCompanyReports(),
     isSuperAdminNow(s),
     dataStatus(s.orgId),
+    builder ? store().prefs.get(s.orgId, s.userId, ["welcome.dismissed"]).catch(() => ({ "welcome.dismissed": true })) : {}, // on error: don't show it
   ]);
+  const showWelcome = builder && (prefs as Record<string, unknown>)["welcome.dismissed"] !== true;
   const starters = builder ? (listStarters(s) as unknown as Listed[]).map(withDataset) : [];
   const msReports = (msListed as unknown as Listed[]).map(withDataset);
   const mine: HomeTemplate[] = (((mineListed?.body as { templates?: Listed[] } | undefined)?.templates) ?? []).map(withDataset);
@@ -109,6 +113,11 @@ export default async function Home({ searchParams }: { searchParams: Promise<{ e
                 </a>
               )}
             </div>
+            {showWelcome && (
+              <Welcome company={s.orgName ?? "your company"} lastSynced={status.lastRefreshedAt}
+                forYou={forCompany.slice(0, 2).map((r) => ({ name: r.name, href: openHref(r) }))}
+                hasReports={readyMade.length + forCompany.length + mine.length > 0} />
+            )}
             {(reports.length > 0 || builder) && <RefreshPanel status={status} />}
             <ReportLibrary readyMade={readyMade} forCompany={forCompany} custom={mine.map((t) => fromTemplate(t))} builder={builder} />
           </>

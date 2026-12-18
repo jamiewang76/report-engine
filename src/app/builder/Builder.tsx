@@ -35,7 +35,7 @@ export type Def = {
   topN?: number;
   chart?: { type: "bar" | "line"; values: string[] };
 };
-export type Initial = { id: string; name: string; description: string; visibility: "org" | "private"; definition: Def; canEdit: boolean; system?: boolean } | null;
+export type Initial = { id: string | null; name: string; description: string; visibility: "org" | "private"; definition: Def; canEdit: boolean; system?: boolean } | null;
 type Preview = { state: "idle" | "loading" } | { state: "ok"; result: SlimResult; ms: number; dataAsOf: string | null } | { state: "error"; message: string; errors?: string[] };
 
 export const STEPS = ["dataset", "columns", "filters", "rows", "pivot", "values", "calculated", "sort", "chart"] as const;

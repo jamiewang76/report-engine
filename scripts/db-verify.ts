@@ -76,6 +76,20 @@ async function asApp() {
           `wrongOrgInsert=${wrongOrg ? "refused" : "ALLOWED"} seenAsB=${JSON.stringify(seenB)} updatedA=${updA} seenUnset=${seenNone}`);
       }
 
+      {
+        // user_prefs (0016): same org isolation, keyed by user
+        await setOrg("__t_a__");
+        await c.query(`insert into user_prefs (org_id, user_id, key, value) values ('__t_a__', 'u', 'welcome.dismissed', 'true')`);
+        const wrongOrg = await refused(c, `insert into user_prefs (org_id, user_id, key, value) values ('__t_b__', 'u', 'welcome.dismissed', 'true')`);
+        await setOrg("__t_b__");
+        const seenB = Number((await c.query(`select count(*) n from user_prefs where org_id like '__t_%'`)).rows[0].n);
+        const updA = (await c.query(`update user_prefs set value = 'false' where org_id = '__t_a__'`)).rowCount;
+        await setOrg("");
+        const seenNone = Number((await c.query(`select count(*) n from user_prefs`)).rows[0].n);
+        record("user_prefs: org B session sees nothing of A, cannot write or touch A's rows; no org set sees nothing",
+          !!wrongOrg && seenB === 0 && updA === 0 && seenNone === 0, `wrongOrgInsert=${wrongOrg ? "refused" : "ALLOWED"} seenAsB=${seenB} updatedA=${updA} seenUnset=${seenNone}`);
+      }
+
       await c.query(`insert into report_events (org_id, user_id, action) values ('__t_a__', '__t__', 'view')`);
       for (const [op, sql] of [["update", "update report_events set action = 'export_xlsx' where user_id = '__t__'"],
                                ["delete", "delete from report_events where user_id = '__t__'"],

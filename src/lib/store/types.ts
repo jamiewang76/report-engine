@@ -225,6 +225,12 @@ export interface MsReportsRepo {
 /** Admin "Report Builder" view: custom report counts per company (db/appwrite/0011 admin_template_overview). */
 export type TemplateOverview = { org_id: string; live: number; private: number; deleted: number; runs: number; last_changed_at: string | null; last_run_at: string | null };
 
+/** Per-user settings (db/appwrite/0016), always for one org and the session's user. Keys: lowercase, e.g. "welcome.dismissed". */
+export interface PrefsRepo {
+  get(orgId: string, userId: string, keys: string[]): Promise<Record<string, unknown>>;
+  set(orgId: string, userId: string, key: string, value: unknown): Promise<void>;
+}
+
 export interface Store extends AccessStore {
   readonly kind: "supabase" | "postgres";
   cache(orgId: string): CacheRepo;
@@ -235,6 +241,8 @@ export interface Store extends AccessStore {
   orgs: OrgsRepo;
   templates: TemplatesRepo;
   msReports: MsReportsRepo;
+  /** Per-user settings (Appwrite only; Supabase: nothing stored). */
+  prefs: PrefsRepo;
   /** Admin: custom report counts per company (Appwrite only). */
   templateOverview(): Promise<TemplateOverview[]>;
 }

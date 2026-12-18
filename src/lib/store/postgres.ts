@@ -489,6 +489,20 @@ export function createPostgresStore(tx: Executor, opts: PostgresStoreOptions = {
     orgs,
     templates,
     msReports,
+    prefs: {
+      async get(orgId, userId, keys) {
+        requireOrg(orgId);
+        if (!keys.length) return {};
+        const rows = await all<{ key: string; value: unknown }>(orgId, "select key, value from user_prefs where org_id = $1 and user_id = $2 and key = any($3)", [orgId, userId, keys]);
+        return Object.fromEntries(rows.map((r) => [r.key, r.value]));
+      },
+      async set(orgId, userId, key, value) {
+        requireOrg(orgId);
+        if (!/^[a-z][a-z0-9_.]{0,39}$/.test(key)) throw new Error("Bad preference key");
+        await all(orgId, `insert into user_prefs (org_id, user_id, key, value) values ($1, $2, $3, $4)
+          on conflict (org_id, user_id, key) do update set value = excluded.value, updated_at = now()`, [orgId, userId, key, JSON.stringify(value)]);
+      },
+    },
     templateOverview: () => all<TemplateOverview>(null, "select org_id, live::int, private::int, deleted::int, runs::int, last_changed_at, last_run_at from admin_template_overview"),
 
     async activeAssignments(orgId) {

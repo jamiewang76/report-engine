@@ -311,6 +311,7 @@ export const supabaseStore: Store = {
   orgs,
   templates,
   msReports,
+  prefs: { get: async () => ({}), set: async () => {} }, // Supabase is read-only since the cutover
   templateOverview: async () => [],
 
   // AccessStore (access-control logic in src/lib/access)
