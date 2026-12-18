@@ -5,6 +5,7 @@ import type { Store } from "@/lib/store/types";
 import type { ReactElement } from "react";
 import { validateTemplate } from "@/lib/builder/template";
 import Builder, { syncFormulaColumns, withoutFilterGroup, filterGroupIds, autoTitle, choosePivot, dateControl, forPreview, sortKind, STEPS, withDateRange, type Def } from "./Builder";
+import { RECIPES, recipeDefinition } from "@/lib/builder/recipes";
 import ResultView from "./ResultView";
 import { carryRef, moveItem, viewOf, type Catalog } from "./ui";
 import { runTemplate } from "@/lib/builder/engine";
@@ -407,5 +408,18 @@ describe("OR groups in the builder", () => {
     const out = withoutFilterGroup(fs, 2);
     expect(out.map((f) => [f.field, f.group])).toEqual([["a", undefined], ["b", 1], ["d", 2]]);
     expect(filterGroupIds(out)).toEqual([1, 2]);
+  });
+});
+
+describe("Help page examples open in the builder", () => {
+  it.each(RECIPES.map((r) => [r.id, r] as const))("%s renders on every step (defaults filled in)", async (_id, r) => {
+    const cat = await catalog();
+    const initial = { id: null, name: r.name, description: r.description, visibility: "org" as const, definition: recipeDefinition(r) as unknown as Def, canEdit: true };
+    for (const step of STEPS) expect(() => render(<Builder catalog={cat} initial={initial} openStep={step} />)).not.toThrow();
+  });
+  it("the raw recipe would have crashed (why recipeDefinition exists)", async () => {
+    const cat = await catalog();
+    const raw = { id: null, name: "x", description: "", visibility: "org" as const, definition: RECIPES[0].definition as unknown as Def, canEdit: true };
+    expect(() => render(<Builder catalog={cat} initial={raw} openStep="calculated" />)).toThrow();
   });
 });

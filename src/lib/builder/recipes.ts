@@ -2,7 +2,7 @@
  * Help page recipes: example reports that open in the builder pre-filled (unsaved), on the user's own data.
  * Built without company custom fields, so they work for every company (recipes.test.ts validates each one).
  */
-import { SCHEMA_VERSION } from "./template";
+import { SCHEMA_VERSION, validateTemplate } from "./template";
 
 export type Recipe = { id: string; name: string; description: string; teaches: string; definition: Record<string, unknown> };
 
@@ -73,3 +73,10 @@ export const RECIPES: Recipe[] = [
 ];
 
 export const recipeById = (id: string | undefined) => RECIPES.find((r) => r.id === id) ?? null;
+
+/** The recipe as the builder opens it: validated, with every default filled in (as a saved report is). */
+export function recipeDefinition(r: Recipe): Record<string, unknown> {
+  const v = validateTemplate(r.definition, []);
+  if (!v.ok) throw new Error(`Recipe ${r.id}: ${v.errors.join("; ")}`);
+  return v.value as unknown as Record<string, unknown>;
+}

@@ -5,7 +5,7 @@ import { store } from "@/lib/store";
 import AppHeader from "../components/AppHeader";
 import { isSuperAdminNow, preloadHeader } from "@/app/components/headerData";
 import Builder, { type Def } from "./Builder";
-import { recipeById } from "@/lib/builder/recipes";
+import { recipeById, recipeDefinition } from "@/lib/builder/recipes";
 import Unavailable from "./Unavailable";
 import type { Catalog } from "./ui";
 
@@ -23,7 +23,7 @@ export default async function NewReportPage({ searchParams }: { searchParams: Pr
   const [sp, cat] = await Promise.all([searchParams, getCatalog({ store: store() }, s)]);
   const ms = sp.ms === "1" && (await isSuperAdminNow(s));
   const recipe = recipeById(sp.recipe);
-  const initial = recipe ? { id: null, name: recipe.name, description: recipe.description, visibility: "org" as const, definition: recipe.definition as unknown as Def, canEdit: true } : null;
+  const initial = recipe ? { id: null, name: recipe.name, description: recipe.description, visibility: "org" as const, definition: recipeDefinition(recipe) as unknown as Def, canEdit: true } : null;
   return (
     <>
       <AppHeader session={s} active="builder" />
