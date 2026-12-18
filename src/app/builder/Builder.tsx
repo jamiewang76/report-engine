@@ -75,7 +75,8 @@ export const RANGES: { id: string; label: string; value: { preset: string; n?: n
 export function dateControl(def: Pick<Def, "dataset" | "filters">, ds: { fields: CatalogField[] }) {
   const fields = ds.fields.filter((f) => f.type === "date" && f.filterable);
   const isDate = (id: string) => fields.some((f) => f.id === id);
-  const index = def.filters.findIndex((f) => isDate(f.field) && !f.ask && !f.group && !!f.op); // not one inside an OR group
+  // A date range the control can show: not asked, not inside an OR group, and with a date (not "is empty", "open as of").
+  const index = def.filters.findIndex((f) => isDate(f.field) && !f.ask && !f.group && ["preset", "between", "on", "before", "after"].includes(f.op));
   const main = fields.find((f) => f.id === MAIN_DATE[def.dataset]) ?? fields.find((f) => f.id === "date" || f.id === "order_date") ?? fields[0]; // combined: Date
   if (index < 0) return { fields, index, field: main?.id ?? "", range: "all" };
   const f = def.filters[index];

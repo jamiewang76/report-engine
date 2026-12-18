@@ -423,3 +423,11 @@ describe("Help page examples open in the builder", () => {
     expect(() => render(<Builder catalog={cat} initial={raw} openStep="calculated" />)).toThrow();
   });
 });
+
+describe("preview date control", () => {
+  it("skips date filters without a date (is empty) and ones inside an OR group", async () => {
+    const ds = { fields: (await catalog()).datasets.find((d) => d.id === "jobs")!.fields };
+    const filters = [{ field: "won_date", op: "is_empty" }, { field: "expected_win_date", op: "preset", value: { preset: "this_year" }, group: 1 }, { field: "created_on", op: "preset", value: { preset: "last_month" } }];
+    expect(dateControl({ dataset: "jobs", filters }, ds)).toMatchObject({ index: 2, field: "created_on", range: "last_month" });
+  });
+});
