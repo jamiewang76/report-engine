@@ -55,14 +55,16 @@ export const RECIPES: Recipe[] = [
   },
   {
     id: "hot-jobs",
-    name: "Open jobs to watch",
-    description: "Open jobs expected to be won in the next 30 days, or worth more than 50,000.",
+    name: "Jobs to watch",
+    description: "Jobs still being pursued (not won, lost or closed) that are expected to be won in the next 30 days, or are worth more than 50,000.",
     teaches: "OR groups: “this or that”.",
     definition: {
       schemaVersion: SCHEMA_VERSION, dataset: "jobs",
       columns: [{ ref: "job" }, { ref: "stage_name" }, { ref: "owner_name" }, { ref: "expected_win_date" }, { ref: "amount" }],
       filters: [
         { id: "f1", field: "is_closed", op: "is_false" },
+        { id: "f4", field: "won_date", op: "is_empty" },
+        { id: "f5", field: "lost_date", op: "is_empty" },
         { id: "f2", field: "expected_win_date", op: "preset", value: { preset: "next_n_days", n: 30 }, group: 1 },
         { id: "f3", field: "amount", op: "gt", value: 50000, group: 2 },
       ],

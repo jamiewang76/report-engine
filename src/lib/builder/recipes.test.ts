@@ -9,7 +9,7 @@ describe("help page recipes", () => {
   });
   it("ids are unique and looked up safely", () => {
     expect(new Set(RECIPES.map((r) => r.id)).size).toBe(RECIPES.length);
-    expect(recipeById("hot-jobs")?.name).toBe("Open jobs to watch");
+    expect(recipeById("hot-jobs")?.name).toBe("Jobs to watch");
     expect(recipeById("nope")).toBeNull();
     expect(recipeById(undefined)).toBeNull();
   });
