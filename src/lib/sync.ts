@@ -243,10 +243,22 @@ async function listOrSkip<T>(crm: CrmClient, orgId: string, path: string): Promi
   }
 }
 
+/**
+ * A per-record detail fetch whose error names the record as the customer knows it ("Invoice INV-1042"), so a failing
+ * record can be found in the CRM (the error otherwise has only the CRM's internal id).
+ */
+export async function named<T>(p: Promise<T>, label: string): Promise<T> {
+  try {
+    return await p;
+  } catch (e) {
+    throw new Error(`${e instanceof Error ? e.message : String(e)} (${label})`, { cause: e });
+  }
+}
+
 /** Deals: list filtered by UpdatedStart (incremental), then fetch detail for dates/financial fields. */
 async function syncDeals(crm: CrmClient, orgId: string, since: string | null) {
   const list = await crm.all<DealListItem>("/api/Deals", { IsViewAll: true, UpdatedStart: since ?? undefined });
-  const details = await mapLimit(list, CONCURRENCY, (d) => crm.get<DealDetail>(`/api/Deals/${d.id}`));
+  const details = await mapLimit(list, CONCURRENCY, (d) => named(crm.get<DealDetail>(`/api/Deals/${d.id}`), `Job ${d.jobNumber ?? d.name ?? d.id}`));
   const rows = details.map((d) => ({
     id: d.id,
     name: d.name,
@@ -314,7 +326,7 @@ async function syncInvoices(crm: CrmClient, orgId: string, full = false) {
   if (!list) return { listed: 0, skipped: "not available in this company's CRM" };
   const cached = await store().cache(orgId).selectAll<CachedInvoice>("invoices", "id, paid_amount, retainage_amount, last_updated_on, synced_at");
   const needsDetail = invoicesNeedingDetail(list, cached, full ? { now: Date.now() } : undefined);
-  const details = await mapLimit(needsDetail, CONCURRENCY, (i) => crm.get<InvoiceDetail>(`/api/Invoices/${i.id}`));
+  const details = await mapLimit(needsDetail, CONCURRENCY, (i) => named(crm.get<InvoiceDetail>(`/api/Invoices/${i.id}`), `Invoice ${i.number ?? i.id}`));
   const byId = new Map(list.map((i) => [i.id, i]));
   await upsertAll(orgId, "invoices", details.map((d) => invoiceRow(byId.get(d.id), d)));
   const removed = await pruneMissing(orgId, "invoices", list.map((i) => i.id));

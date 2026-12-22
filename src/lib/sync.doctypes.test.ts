@@ -93,3 +93,17 @@ describe("sync with document types the company doesn't use", () => {
     expect(runs.map((r) => r.status)).toEqual(["error", "error"]);
   });
 });
+
+describe("detail errors name the record", () => {
+  it("an invoice whose detail keeps failing is named by its number", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout"] });
+    crm({
+      "/api/Invoices": () => page([{ id: "x1", number: "INV-1042", amount: 100, preTaxTotal: 100, paidAmount: 0, status: "Sent", createdOn: "2026-01-01" }]),
+      "/api/Invoices/x1": () => new Response("boom", { status: 500 }),
+    });
+    const run = expect(syncOrgSteps("o1", {})).rejects.toThrow("CRM retries exhausted for /api/Invoices/x1 (Invoice INV-1042)");
+    await vi.runAllTimersAsync();
+    await run;
+    vi.useRealTimers();
+  });
+});
