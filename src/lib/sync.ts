@@ -1,6 +1,6 @@
 import { store } from "@/lib/store";
 import { clientForOrg } from "@/lib/crm/connection";
-import { mapLimit, type CrmClient } from "@/lib/crm/client";
+import { CrmHttpError, mapLimit, type CrmClient } from "@/lib/crm/client";
 import type { CacheTable } from "@/lib/store";
 import type { DealDetail, DealListItem, InvoiceDetail, InvoiceSummary } from "@/lib/crm/types";
 import { builderEnabled } from "@/lib/access";
@@ -225,6 +225,24 @@ async function pruneMissing(orgId: string, table: CacheTable, listedIds: string[
   return gone.length;
 }
 
+/**
+ * A document list other than Jobs (Invoices, POs, WOs, Bids, Quotes, Change Orders). Many companies don't use every
+ * document type: an unused one lists empty (or answers with an empty body, see CrmClient.paginate), which is a normal
+ * sync. A 403/404 on the list (module not available to the company) skips that type: null, the cache is left as it is
+ * (nothing pruned) and the rest of the sync goes on. Any other error (401 token, 5xx, ...) still fails the sync.
+ */
+async function listOrSkip<T>(crm: CrmClient, orgId: string, path: string): Promise<T[] | null> {
+  try {
+    return await crm.all<T>(path, {});
+  } catch (e) {
+    if (e instanceof CrmHttpError && (e.status === 403 || e.status === 404)) {
+      console.warn("[sync] skipped", path, "for", orgId, `(CRM ${e.status})`);
+      return null;
+    }
+    throw e;
+  }
+}
+
 /** Deals: list filtered by UpdatedStart (incremental), then fetch detail for dates/financial fields. */
 async function syncDeals(crm: CrmClient, orgId: string, since: string | null) {
   const list = await crm.all<DealListItem>("/api/Deals", { IsViewAll: true, UpdatedStart: since ?? undefined });
@@ -292,7 +310,8 @@ export function invoicesNeedingDetail(list: InvoiceSummary[], cached: CachedInvo
  * (invoicesNeedingDetail; on a full pass also the longest-unread ones). Invoices no longer listed (deleted in the CRM) are removed from the cache.
  */
 async function syncInvoices(crm: CrmClient, orgId: string, full = false) {
-  const list = await crm.all<InvoiceSummary>("/api/Invoices", {});
+  const list = await listOrSkip<InvoiceSummary>(crm, orgId, "/api/Invoices");
+  if (!list) return { listed: 0, skipped: "not available in this company's CRM" };
   const cached = await store().cache(orgId).selectAll<CachedInvoice>("invoices", "id, paid_amount, retainage_amount, last_updated_on, synced_at");
   const needsDetail = invoicesNeedingDetail(list, cached, full ? { now: Date.now() } : undefined);
   const details = await mapLimit(needsDetail, CONCURRENCY, (i) => crm.get<InvoiceDetail>(`/api/Invoices/${i.id}`));
@@ -307,7 +326,8 @@ async function syncInvoices(crm: CrmClient, orgId: string, full = false) {
  * so no per-record detail calls. Full list each sync (POs/WOs are light); deleted records are pruned.
  */
 async function syncOrders(crm: CrmClient, orgId: string, path: string, table: CacheTable, toRow: (r: Record<string, unknown>) => Record<string, unknown>) {
-  const list = await crm.all<Record<string, unknown>>(path, {});
+  const list = await listOrSkip<Record<string, unknown>>(crm, orgId, path);
+  if (!list) return { listed: 0, skipped: "not available in this company's CRM" };
   let rows = list.map(toRow);
   if (table === "change_orders") {
     // The change order list gives only ownerId: name the owner from the company's cached jobs, bids and quotes.
